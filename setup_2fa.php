@@ -150,6 +150,8 @@ if ($is_forced_setup && $has_2fa) {
 /* flash message (Post/Redirect/Get) */
 $success = (string)($_SESSION['flash_success'] ?? '');
 unset($_SESSION['flash_success']);
+$notice  = (string)($_SESSION['flash_notice'] ?? '');
+unset($_SESSION['flash_notice']);
 
 /* ============================================================
    3) Rate-limit: 10 ครั้ง / 15 นาที (fixed window)
@@ -200,8 +202,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $error = 'กรุณากรอกรหัสตัวเลข 6 หลัก';
         } elseif (verifyTOTPCode($secret, $otp_input)) {
 
-            $stmt = $pdo->prepare("UPDATE `{$table_name}` SET google_auth_secret = :secret WHERE id = :id");
-            $stmt->execute(['secret' => $secret, 'id' => $user_id]);
+            // บันทึก secret พร้อม counter ของรหัสที่เพิ่งยืนยัน เพื่อกันนำรหัสชุดเดียวกันมาใช้ซ้ำตอนล็อกอินครั้งถัดไป
+            $matched_counter = verifyTOTPCounter($secret, $otp_input, 2, 30, null);
+            if ($matched_counter !== null) {
+                $stmt = $pdo->prepare("UPDATE `{$table_name}` SET google_auth_secret = :secret, totp_last_counter = :counter WHERE id = :id");
+                $stmt->execute(['secret' => $secret, 'counter' => $matched_counter, 'id' => $user_id]);
+            } else {
+                $stmt = $pdo->prepare("UPDATE `{$table_name}` SET google_auth_secret = :secret WHERE id = :id");
+                $stmt->execute(['secret' => $secret, 'id' => $user_id]);
+            }
 
             error_log(sprintf('[2FA] enabled table=%s id=%s ip=%s', $table_name, $user_id, $_SERVER['REMOTE_ADDR'] ?? '-'));
 
@@ -246,7 +255,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             registerFailedAttempt();
             $error = 'รหัสยืนยันไม่ถูกต้อง ไม่สามารถปิดใช้งาน 2FA ได้';
         } else {
-            $stmt = $pdo->prepare("UPDATE `{$table_name}` SET google_auth_secret = NULL WHERE id = :id");
+            $stmt = $pdo->prepare("UPDATE `{$table_name}` SET google_auth_secret = NULL, totp_last_counter = NULL WHERE id = :id");
             $stmt->execute(['id' => $user_id]);
 
             error_log(sprintf('[2FA] disabled table=%s id=%s ip=%s', $table_name, $user_id, $_SERVER['REMOTE_ADDR'] ?? '-'));
@@ -260,12 +269,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             exit;
         }
 
-    /* ---------- สร้างรหัสลับใหม่ ---------- */
+    /* ---------- ขอ QR / รหัสลับใหม่ (Reset) ---------- */
     } elseif ($action === 'regenerate_secret') {
         if (!$has_2fa) {
+            // ทิ้ง secret เดิมใน session ทันที รอบแสดงผลถัดไป (section 5) จะสร้าง secret + QR ชุดใหม่ให้
             unset($_SESSION['pending_2fa_secret']);
+            $_SESSION['flash_notice'] = 'สร้าง QR Code และรหัสลับชุดใหม่ให้แล้ว — QR เดิมและบัญชีที่เพิ่มในแอปไปแล้วจะใช้ไม่ได้ กรุณาสแกน QR ใหม่';
             rotateCsrf();
-            header('Location: setup_2fa.php');
+            header('Location: setup_2fa.php');   // PRG เหมือน disable_2fa
             exit;
         }
     }
@@ -430,6 +441,12 @@ $state = $has_2fa ? 'enabled' : ($success !== '' ? 'disabled' : 'setup');
         </div>
     <?php endif; ?>
 
+    <?php if ($notice !== ''): ?>
+        <div class="alert alert-error" role="status">
+            <i class="fas fa-redo-alt" aria-hidden="true"></i><span><?= e($notice) ?></span>
+        </div>
+    <?php endif; ?>
+
 <?php if ($state === 'enabled'): ?>
     <!-- ===== 2FA เปิดใช้งานอยู่ ===== -->
     <section class="panel">
@@ -485,7 +502,7 @@ $state = $has_2fa ? 'enabled' : ($success !== '' ? 'disabled' : 'setup');
             <form method="post" id="regenForm">
                 <input type="hidden" name="csrf_token" value="<?= e($_SESSION['csrf_token']) ?>">
                 <input type="hidden" name="action" value="regenerate_secret">
-                <button type="submit" class="btn btn-ghost btn-sm"><i class="fas fa-redo-alt" aria-hidden="true"></i> สร้างรหัสลับใหม่</button>
+                <button type="submit" class="btn btn-ghost btn-sm"><i class="fas fa-redo-alt" aria-hidden="true"></i> ขอ QR Code ใหม่ (Reset)</button>
             </form>
         </div>
     </section>
@@ -564,30 +581,33 @@ document.addEventListener('DOMContentLoaded', function () {
         regenForm.addEventListener('submit', function (ev) {
             ev.preventDefault();
             confirmAction({
-                title: 'สร้างรหัสลับใหม่?',
-                text: 'รหัสลับเดิมและบัญชีที่เพิ่มในแอปไว้แล้วจะใช้งานไม่ได้',
-                ok: 'สร้างใหม่'
+                title: 'ขอ QR Code ใหม่?',
+                text: 'ระบบจะสร้างรหัสลับและ QR ชุดใหม่ให้ — QR เดิมและบัญชีที่เพิ่มในแอปไว้แล้วจะใช้ไม่ได้ ต้องสแกน QR ใหม่และลบบัญชีเก่าในแอปทิ้ง',
+                ok: 'ขอ QR ใหม่'
             }, function () { regenForm.submit(); });
         });
     }
 
-    /* ---------- QR Code (สร้างในเบราว์เซอร์ ไม่ส่งข้อมูลออกนอกระบบ) ---------- */
+    /* ---------- QR Code (สร้างในเบราว์เซอร์ ไม่ส่งข้อมูลออกนอกระบบ) ----------
+       ไลบรารีโหลดแบบ defer จึงอาจยังไม่พร้อมตอน DOMContentLoaded
+       โค้ดส่วนนี้จึง "รอ" จนกว่าตัวแปร qrcode จะพร้อม (สูงสุด ~5 วินาที)
+       หากพาธแรกไม่ติด จะลองโหลดซ้ำจากพาธสัมบูรณ์ของเว็บรูทให้อัตโนมัติ */
     var frame  = document.getElementById('qrFrame');
     var canvas = document.getElementById('qrCanvas');
     if (frame && canvas) {
         var showError = function () {
             canvas.classList.add('hidden');
-            document.getElementById('qrError').classList.remove('hidden');
+            var errEl = document.getElementById('qrError');
+            if (errEl) errEl.classList.remove('hidden');
         };
-        try {
-            if (typeof qrcode !== 'function') throw new Error('qrcode library not loaded');
+        var drawQr = function () {
             var qr = qrcode(0, 'M');
             qr.addData(frame.getAttribute('data-uri'));
             qr.make();
 
             var count = qr.getModuleCount(), quiet = 4;
             var total = count + quiet * 2;
-            var scale = Math.max(4, Math.floor(480 / total));
+            var scale = Math.max(6, Math.floor(720 / total));   // วาดใหญ่พอให้มือถือสแกนง่าย
             canvas.width = canvas.height = total * scale;
 
             var ctx = canvas.getContext('2d');
@@ -599,9 +619,28 @@ document.addEventListener('DOMContentLoaded', function () {
                     if (qr.isDark(r, c)) ctx.fillRect((c + quiet) * scale, (r + quiet) * scale, scale, scale);
                 }
             }
-        } catch (err) {
-            showError();
-        }
+        };
+        var waitForQrLib = function (attemptsLeft, retried) {
+            if (typeof qrcode === 'function') {
+                try { drawQr(); } catch (e) { showError(); }
+                return;
+            }
+            if (attemptsLeft <= 0) {
+                if (!retried) {
+                    // ลองโหลดซ้ำจากพาธสัมบูรณ์ (กรณี BASE_PATH ในเครื่องกับบนโฮสต์ต่างกัน)
+                    var s = document.createElement('script');
+                    s.src = '/assets/js/qrcode.min.js';
+                    s.onload = function () { waitForQrLib(20, true); };
+                    s.onerror = showError;
+                    document.head.appendChild(s);
+                    return;
+                }
+                showError();
+                return;
+            }
+            setTimeout(function () { waitForQrLib(attemptsLeft - 1, retried); }, 100);
+        };
+        waitForQrLib(50, false);
     }
 
     /* ---------- คัดลอกรหัสลับ ---------- */

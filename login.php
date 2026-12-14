@@ -666,6 +666,61 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         header('Location: login.php');
         exit;
 
+    } elseif ($action === 'reset_2fa') {             // ปุ่ม Reset (พื้นแดง) บนจอยืนยัน 2FA: ขอ QR ชุดใหม่
+        // เงื่อนไข: ต้องอยู่ในขั้นรอกรหัส 2FA (awaiting_2fa) เท่านั้น และผ่านการกรอก user/pass มาแล้วใน session นี้
+        $pending = $_SESSION['pending_2fa'] ?? null;
+        if (!empty($_SESSION['awaiting_2fa']) && is_array($pending)) {
+            $entity = ($pending['entity_type'] ?? 'citizen') === 'staff' ? 'users' : 'person';
+            $idVal  = $entity === 'users' ? ($pending['user_id'] ?? null) : ($pending['person_id'] ?? null);
+            if ($idVal) {
+                // ล้าง secret เดิมทันที (QR/รหัสเดิมใช้ไม่ได้อีก) — รอบ setup ถัดไปจะสร้างชุดใหม่ให้สแกน
+                try {
+                    $pdo->prepare("UPDATE `{$entity}` SET google_auth_secret = NULL, totp_last_counter = NULL WHERE id = :id")
+                        ->execute(['id' => $idVal]);
+                    error_log(sprintf('[2FA] reset requested table=%s id=%s ip=%s', $entity, $idVal, $_SERVER['REMOTE_ADDR'] ?? '-'));
+                } catch (PDOException $ex) {
+                    error_log('Reset 2FA secret failed: ' . $ex->getMessage());
+                    $_SESSION['login_error'] = 'ไม่สามารถรีเซ็ต 2FA ได้ กรุณาลองใหม่อีกครั้ง';
+                    header('Location: login.php');
+                    exit;
+                }
+            }
+            // ย้าย identity จาก pending ไปเป็นสถานะบังคับตั้งค่า (เหมือนบัญชีที่ยังไม่มี 2FA)
+            clearAuthSession();
+            rotateCsrf();
+            if (isset($pending['user_id'])) {
+                $_SESSION['user_id']         = $pending['user_id'];
+                $_SESSION['user_name']       = $pending['user_name'] ?? '';
+                $_SESSION['user_email']      = $pending['user_email'] ?? '';
+                $_SESSION['user_role']       = $pending['user_role'] ?? 'staff';
+                $_SESSION['user_type']       = 'staff';
+                $_SESSION['user_hospcode']   = $pending['user_hospcode'] ?? '';
+                $_SESSION['hospcode']        = $pending['user_hospcode'] ?? '';
+                foreach (['m_web','m_doc','m_eoc','m_eve','m_rep','m_set','m_par','m_tcis'] as $pk) {
+                    $_SESSION[$pk] = $pending[$pk] ?? 0;
+                }
+            } else {
+                $_SESSION['person_id']       = $pending['person_id'] ?? null;
+                $_SESSION['person_idcard']   = $pending['person_idcard'] ?? '';
+                $_SESSION['person_mobile']   = $pending['person_mobile'] ?? '';
+                $_SESSION['person_name']     = $pending['person_name'] ?? '';
+                $_SESSION['user_role']       = 'citizen';
+                $_SESSION['user_type']       = 'citizen';
+                $_SESSION['user_hospcode']   = $pending['user_hospcode'] ?? '';
+                $_SESSION['m_web']           = $pending['m_web'] ?? 0;
+            }
+            $_SESSION['logged_in']       = false;
+            $_SESSION['force_2fa_setup'] = true;
+            $_SESSION['show_2fa_prompt'] = true;
+            $_SESSION['login_success']   = false;
+            $_SESSION['flash_notice']    = 'รีเซ็ต 2FA แล้ว — กรุณาสแกน QR Code ใหม่ด้วย Google Authenticator';
+            header('Location: setup_2fa.php');
+            exit;
+        }
+        $_SESSION['login_error'] = 'เซสชันหมดอายุ กรุณาเข้าสู่ระบบใหม่';
+        header('Location: login.php');
+        exit;
+
     } elseif ($action === 'login') {
         if (($remain = lockRemaining()) > 0) {
             $error = lockMessage($remain);
@@ -774,6 +829,9 @@ $awaiting_2fa = !empty($_SESSION['awaiting_2fa']);
         .btn-login:disabled { opacity:.7; cursor:progress; transform:none; box-shadow:none; }
         .btn-login:focus-visible, .btn-back-home:focus-visible, .role-btn:focus-visible, .password-toggle:focus-visible, .register-link:focus-visible { outline:3px solid #8fd3b8; outline-offset:2px; }
         .btn-cancel { margin:.9rem auto 0; display:flex; }
+        .btn-reset-2fa { width:100%; padding:.9rem; border:0; border-radius:14px; background:linear-gradient(135deg,#c53030,#e25555); color:#fff; font-family:inherit; font-size:1rem; font-weight:600; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; gap:10px; margin-top:.9rem; transition:transform .15s, box-shadow .15s; }
+        .btn-reset-2fa:hover { transform:translateY(-2px); box-shadow:0 8px 28px rgba(197,48,48,.3); }
+        .btn-reset-2fa:focus-visible { outline:3px solid #fda4af; outline-offset:2px; }
 
         .alert-error { background:var(--danger-bg); border:1px solid var(--danger-line); border-radius:12px; padding:.8rem 1rem; margin-bottom:1rem; color:var(--danger); font-size:.92rem; display:flex; gap:.6rem; align-items:flex-start; }
         .alert-error i { margin-top:.2rem; }
@@ -926,6 +984,14 @@ $awaiting_2fa = !empty($_SESSION['awaiting_2fa']);
             </button>
         </form>
 
+        <form method="post" id="formReset2fa" autocomplete="off">
+            <input type="hidden" name="csrf_token" value="<?= e($_SESSION['csrf_token']) ?>">
+            <input type="hidden" name="action" value="reset_2fa">
+            <button type="submit" class="btn-reset-2fa" id="btnReset2fa">
+                <i class="fas fa-redo-alt" aria-hidden="true"></i> Reset — ขอ QR Code ใหม่
+            </button>
+        </form>
+
         <form method="post" id="formCancel2fa">
             <input type="hidden" name="csrf_token" value="<?= e($_SESSION['csrf_token']) ?>">
             <input type="hidden" name="action" value="cancel_2fa">
@@ -1019,6 +1085,18 @@ $awaiting_2fa = !empty($_SESSION['awaiting_2fa']);
             }
             if (msg) { ev.preventDefault(); showError(msg); return; }
             var btn = $('btnLogin'); if (btn) btn.disabled = true;   // กันกดซ้ำ
+        });
+    }
+
+    /* ---------- ปุ่ม Reset (พื้นแดง): ยืนยันก่อนขอ QR ใหม่ ---------- */
+    var resetForm = $('formReset2fa');
+    if (resetForm) {
+        resetForm.addEventListener('submit', function (ev) {
+            ev.preventDefault();
+            if (window.confirm('Reset 2FA และขอ QR Code ใหม่?\n\nรหัสลับเดิมและบัญชีในแอป Authenticator จะใช้ไม่ได้ทันที ระบบจะสร้าง QR ชุดใหม่ให้สแกน')) {
+                var rb = $('btnReset2fa'); if (rb) rb.disabled = true;
+                resetForm.submit();
+            }
         });
     }
 

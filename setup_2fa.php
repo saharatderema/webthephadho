@@ -395,10 +395,10 @@ $state = $has_2fa ? 'enabled' : ($success !== '' ? 'disabled' : 'setup');
         .btn-primary { background:linear-gradient(135deg,var(--green-900),var(--green-700)); }
         .btn-primary:hover { box-shadow:0 8px 24px rgba(10,76,58,.3); }
         .btn-reset {
-            background:#fff7ed; color:#9a3412; border:2px dashed #f59e0b;
+            background:linear-gradient(135deg,#c53030,#e25555); color:#fff; border:0;
             font-weight:600; margin-top:1rem;
         }
-        .btn-reset:hover { border-color:#d97706; background:#ffedd5; box-shadow:0 8px 24px rgba(217,119,6,.18); }
+        .btn-reset:hover { box-shadow:0 8px 24px rgba(197,48,48,.28); }
         .reset-hint { color:var(--muted); font-size:.85rem; text-align:center; margin-top:.5rem; line-height:1.6; }
         .btn-danger  { background:linear-gradient(135deg,#c53030,#e25555); }
         .btn-danger:hover { box-shadow:0 8px 24px rgba(197,48,48,.28); }

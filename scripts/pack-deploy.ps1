@@ -8,12 +8,19 @@
 #>
 [CmdletBinding()]
 param(
-    [string]$ProjectRoot = (Split-Path -Parent $PSScriptRoot),
+    [string]$ProjectRoot = '',
     [string]$OutputDir   = ''
 )
 $ErrorActionPreference = 'Stop'
 
 # --- Resolve project root & output dir ---
+if (-not $ProjectRoot) {
+    if ($PSScriptRoot) { $ProjectRoot = Split-Path -Parent $PSScriptRoot }
+    else { $ProjectRoot = 'c:\laragon\www\thephadho' }
+}
+if (-not (Test-Path -LiteralPath $ProjectRoot)) {
+    throw "Project root not found: $ProjectRoot"
+}
 if (-not $OutputDir) {
     $OutputDir = Join-Path $ProjectRoot 'deploy_packages'
 }

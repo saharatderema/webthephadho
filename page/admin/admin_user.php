@@ -431,9 +431,9 @@ try {
     <base href="<?php echo BASE_HREF; ?>">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Kanit:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Kanit:wght@400;600;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
-    <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+    <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11" defer></script>
     <style>
         /* ===== CSS (มินิมอล & สม่ำเสมอ) ===== */
         * { margin:0; padding:0; box-sizing:border-box; }
@@ -445,7 +445,7 @@ try {
             --radius-lg: 20px;
             --radius-md: 14px;
             --radius-sm: 10px;
-            --transition: all 0.3s cubic-bezier(0.4,0,0.2,1);
+            --transition: background-color .15s ease, border-color .15s ease, color .15s ease;
             --line: #eef0f4;
             --panel-soft: #fafbfd;
         }
@@ -488,7 +488,6 @@ try {
             bottom: 0;
             background: rgba(0,0,0,0.5);
             z-index: 999;
-            backdrop-filter: blur(2px);
         }
         .sidebar-overlay.show { display: block; }
 
@@ -577,7 +576,6 @@ try {
             top: 0; left: 0; right: 0; bottom: 0;
             background: rgba(0,0,0,0.5);
             z-index: 2000;
-            backdrop-filter: blur(4px);
             align-items: center;
             justify-content: center;
             padding: 20px;
@@ -1363,5 +1361,21 @@ try {
             });
         });
     </script>
-</body>
+<script>/* ADMIN_BUSY_STATE_V1 */
+(function(){
+  var forms = document.querySelectorAll('form[method="POST" i], form[method="post" i]');
+  if (!forms || !forms.length) return;
+  forms.forEach(function(f){
+    f.addEventListener('submit', function(){
+      var btn = f.querySelector('button[type="submit"], input[type="submit"], button:not([type])');
+      if (btn && !btn.disabled) {
+        btn.disabled = true;
+        btn.dataset.orig = btn.innerHTML !== undefined ? btn.innerHTML : (btn.value || '');
+        if (btn.tagName === 'INPUT') { btn.value = 'เธเธณเธฅเธฑเธเธ”เธณเน€เธเธดเธเธเธฒเธฃโ€ฆ'; }
+        else { btn.innerHTML = '<i class="fas fa-spinner fa-spin" aria-hidden="true"></i> เธเธณเธฅเธฑเธเธ”เธณเน€เธเธดเธเธเธฒเธฃโ€ฆ'; }
+      }
+    });
+  });
+})();
+</script></body>
 </html>

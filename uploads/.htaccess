@@ -1,0 +1,5 @@
+# User-uploaded files live here: never execute scripts from this folder
+<FilesMatch "\.(php|php3|php4|php5|phtml|phar|cgi|pl|asp|aspx|shtml|shtm|htaccess)$">
+    Require all denied
+</FilesMatch>
+Options -ExecCGI -Indexes

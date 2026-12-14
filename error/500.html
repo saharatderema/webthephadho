@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>500 - เกิดข้อผิดพลาดในเซิร์ฟเวอร์</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: 'Sarabun', sans-serif;
+            min-height: 100vh;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            background: linear-gradient(135deg, #0a2e3a 0%, #0f4c5c 100%);
+            color: white;
+            text-align: center;
+            padding: 20px;
+        }
+        .error-container { max-width: 600px; }
+        .error-icon { font-size: 6rem; margin-bottom: 1rem; color: #f6c445; }
+        .error-code { font-size: 4rem; font-weight: 800; color: #f6c445; line-height: 1; margin-bottom: 1rem; }
+        .error-title { font-size: 2rem; margin-bottom: 1rem; }
+        .error-text { font-size: 1.1rem; opacity: 0.9; margin-bottom: 2rem; }
+        .btn {
+            display: inline-block;
+            padding: 0.9rem 2.5rem;
+            background: #f6c445;
+            color: #0a2e3a;
+            text-decoration: none;
+            border-radius: 50px;
+            font-weight: 600;
+            transition: 0.3s;
+        }
+        .btn:hover { background: #f8d76a; transform: translateY(-3px); }
+    </style>
+</head>
+<body>
+    <div class="error-container">
+        <div class="error-icon">⚠️</div>
+        <div class="error-code">500</div>
+        <h1 class="error-title">เกิดข้อผิดพลาดในเซิร์ฟเวอร์</h1>
+        <p class="error-text">ขออภัย เกิดปัญหาขณะให้บริการ กรุณาติดต่อผู้ดูแลระบบ<br>หรือลองเข้าชมในภายหลัง</p>
+        <a href="main.php" class="btn">กลับไปหน้าแรก</a>
+    </div>
+</body>
+</html>

@@ -1,0 +1,1041 @@
+<?php
+/**
+ * login.php — เข้าสู่ระบบ (เจ้าหน้าที่ / ประชาชน) + ยืนยัน 2FA (TOTP)
+ *
+ * ทำงานร่วมกับ  setup_2fa.php  และ  otp_auth.php
+ *
+ * จุดเปลี่ยนสำคัญจากเวอร์ชันเดิม
+ *  1. บัญชีที่ยังไม่มี 2FA จะ "ยังไม่ถือว่าล็อกอิน" (logged_in = false) จนกว่าจะตั้งค่า 2FA เสร็จ
+ *     (เดิมตั้ง logged_in = true ทันที ผู้ใช้เปิด main.php ข้ามการตั้งค่า 2FA ได้)
+ *  2. ไม่รีเซ็ต failed_login ตอนรหัสผ่านถูก (เดิมทำให้เดารหัส 2FA ได้ไม่จำกัด) แต่รีเซ็ตเมื่อล็อกอินครบทุกขั้นตอน
+ *  3. 2FA ผิดนับเข้าการล็อกบัญชีทั้งเจ้าหน้าที่และประชาชน (DB-based), pending 2FA หมดอายุใน 5 นาที
+ *  4. กันใช้รหัส TOTP ซ้ำ (replay) ด้วย totp_last_counter + verifyTOTPCounter()
+ *  5. ไม่เปิดเผยสถานะบัญชีก่อนตรวจรหัสผ่าน, ป้องกัน timing ตอนไม่พบอีเมล, rehash รหัสผ่านอัตโนมัติ
+ *  6. CSP แบบ nonce, no-store, cookie/session ตรงกับ setup_2fa.php, ล้างข้อมูล session เดิมก่อนล็อกอินใหม่
+ *  7. กัน Open Redirect ตรวจซ้ำทุกจุดก่อนใช้งาน (ฟังก์ชันเดียวกับ setup_2fa.php)
+ */
+
+/* ============================================================
+   0) Session + Security headers
+   ============================================================ */
+$isHttps = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
+        || (($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https');
+
+ini_set('session.use_strict_mode', '1');
+ini_set('session.use_only_cookies', '1');
+ini_set('session.gc_maxlifetime', '7200');   // ให้ตรงกับอายุคุกกี้ ไม่เช่นนั้นเซสชันถูกลบก่อนเวลา
+
+session_set_cookie_params([
+    'lifetime' => 7200,
+    'path'     => '/',
+    'secure'   => $isHttps,
+    'httponly' => true,
+    'samesite' => 'Lax',
+]);
+session_start();
+
+$csp_nonce = base64_encode(random_bytes(16));
+
+if (!headers_sent()) {
+    header('Content-Type: text/html; charset=utf-8');
+    header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
+    header('Pragma: no-cache');
+    header('X-Content-Type-Options: nosniff');
+    header('X-Frame-Options: SAMEORIGIN');
+    header('Referrer-Policy: strict-origin-when-cross-origin');
+    header('Permissions-Policy: camera=(), microphone=(), geolocation=()');
+    header(
+        "Content-Security-Policy: "
+        . "default-src 'self'; "
+        . "script-src 'self' 'nonce-{$csp_nonce}'; "
+        . "style-src 'self' 'nonce-{$csp_nonce}' https://cdnjs.cloudflare.com https://fonts.googleapis.com; "
+        . "font-src 'self' https://cdnjs.cloudflare.com https://fonts.gstatic.com; "
+        . "img-src 'self' data:; "
+        . "connect-src 'self'; "
+        . "object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'"
+    );
+}
+
+require_once __DIR__ . '/config/config.php';
+require_once __DIR__ . '/config/db.php';
+require_once __DIR__ . '/otp_auth.php';   // TOTP: verifyTOTPCounter()
+$pdo = getDBConnection();
+
+const LOGIN_MAX_ATTEMPTS = 5;
+const LOGIN_LOCK_SEC     = 900;   // 15 นาที
+const PENDING_2FA_TTL    = 300;   // 5 นาที
+
+/* ============================================================
+   1) Helpers
+   ============================================================ */
+function e($value): string
+{
+    return htmlspecialchars((string)$value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+}
+
+/** ป้องกัน Open Redirect — ต้องเหมือนใน setup_2fa.php */
+function isSafeReturnUrl(string $url): bool
+{
+    if ($url === '' || preg_match('/[\x00-\x1F\x7F]/', $url)) return false;
+    if (preg_match('#^https?://#i', $url))                  return false;
+    if (strpos($url, '//') !== false)                       return false;
+    if (preg_match('#^[a-z][a-z0-9+.\-]*:#i', $url))        return false;
+    if (strpos($url, '\\') !== false)                       return false;
+    return true;
+}
+
+function rotateCsrf(): void
+{
+    $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
+}
+
+function normalizeRole($value): string
+{
+    return $value === 'citizen' ? 'citizen' : 'staff';
+}
+
+function dashboardFor(string $role): string
+{
+    return $role === 'admin' ? 'page/admin/main_admin.php' : 'main.php';
+}
+
+/** ล้างข้อมูลตัวตน/สิทธิ์ของเซสชันเดิม กันข้อมูลบัญชีก่อนหน้าค้างข้ามผู้ใช้ */
+function clearAuthSession(): void
+{
+    $keys = [
+        'user_id','user_name','user_email','user_role','user_type','user_hospcode','hospcode',
+        'm_web','m_doc','m_eoc','m_eve','m_rep','m_set','m_par','m_tcis',
+        'person_id','person_idcard','person_mobile','person_name',
+        'logged_in','last_activity','login_time','login_success','visitor','visitor_message',
+        'force_2fa_setup','show_2fa_prompt','pending_2fa_secret',
+        'pending_2fa','pending_2fa_at','awaiting_2fa','return_to','flash_success',
+    ];
+    foreach ($keys as $k) unset($_SESSION[$k]);
+}
+
+/* ---------- Rate-limit (ระดับเซสชัน) ---------- */
+function lockRemaining(): int
+{
+    if ((int)($_SESSION['login_attempts'] ?? 0) >= LOGIN_MAX_ATTEMPTS) {
+        $elapsed = time() - (int)($_SESSION['last_attempt_time'] ?? 0);
+        if ($elapsed < LOGIN_LOCK_SEC) {
+            return LOGIN_LOCK_SEC - $elapsed;
+        }
+        $_SESSION['login_attempts'] = 0;
+    }
+    return 0;
+}
+
+function registerFailure(): void
+{
+    $_SESSION['login_attempts']    = (int)($_SESSION['login_attempts'] ?? 0) + 1;
+    $_SESSION['last_attempt_time'] = time();
+}
+
+function lockMessage(int $seconds, string $what = 'ล็อกอิน'): string
+{
+    return "พยายาม{$what}มากเกินไป กรุณารอ " . (int)ceil($seconds / 60) . ' นาที';
+}
+
+/* ---------- ฐานข้อมูล ---------- */
+function columnExists(PDO $pdo, string $table, string $column): bool
+{
+    static $cache = [];
+    $key = $table . '.' . $column;
+    if (array_key_exists($key, $cache)) return $cache[$key];
+    try {
+        $stmt = $pdo->prepare(
+            "SELECT COUNT(*) FROM information_schema.COLUMNS
+             WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = :t AND COLUMN_NAME = :c"
+        );
+        $stmt->execute(['t' => $table, 'c' => $column]);
+        return $cache[$key] = ((int)$stmt->fetchColumn() > 0);
+    } catch (Exception $ex) {
+        return $cache[$key] = false;
+    }
+}
+
+function tableExists(PDO $pdo, string $table): bool
+{
+    static $cache = [];
+    if (array_key_exists($table, $cache)) return $cache[$table];
+    try {
+        $pdo->query("SELECT 1 FROM `{$table}` LIMIT 1");
+        return $cache[$table] = true;
+    } catch (PDOException $ex) {
+        return $cache[$table] = false;
+    }
+}
+
+function addColumnIfMissing(PDO $pdo, string $table, string $column, string $ddl): void
+{
+    if (columnExists($pdo, $table, $column)) return;
+    try {
+        $pdo->exec("ALTER TABLE `{$table}` ADD COLUMN {$column} {$ddl}");
+    } catch (Exception $ex) {
+        error_log("Add {$column} to {$table} failed: " . $ex->getMessage());
+    }
+}
+
+/**
+ * ตรวจ/สร้างโครงสร้างตารางที่ 2FA ต้องใช้ — รันครั้งเดียวต่อเซสชัน
+ * (แนะนำให้ย้ายไปเป็น migration ครั้งเดียว แล้วเอา DDL ออกจากเส้นทางของคำขอ)
+ */
+function ensureSchemaOnce(PDO $pdo): void
+{
+    if (!empty($_SESSION['schema_checked'])) return;
+
+    $pdo->exec("CREATE TABLE IF NOT EXISTS person (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        fullname VARCHAR(255) NOT NULL,
+        idcard VARCHAR(20) NOT NULL UNIQUE,
+        mobile VARCHAR(20) NOT NULL,
+        hospcode VARCHAR(50) DEFAULT NULL,
+        google_auth_secret VARCHAR(255) DEFAULT NULL,
+        totp_last_counter BIGINT DEFAULT NULL,
+        failed_login INT NOT NULL DEFAULT 0,
+        locked_until DATETIME DEFAULT NULL,
+        status VARCHAR(50) DEFAULT 'active',
+        create_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        d_update TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+
+    $pdo->exec("CREATE TABLE IF NOT EXISTS eoc_pop_person (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        idcard VARCHAR(20) NOT NULL UNIQUE,
+        login_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+
+    addColumnIfMissing($pdo, 'person', 'google_auth_secret', 'VARCHAR(255) DEFAULT NULL');
+    addColumnIfMissing($pdo, 'person', 'totp_last_counter',  'BIGINT DEFAULT NULL');
+    addColumnIfMissing($pdo, 'person', 'failed_login',       'INT NOT NULL DEFAULT 0');
+    addColumnIfMissing($pdo, 'person', 'locked_until',       'DATETIME DEFAULT NULL');
+
+    if (tableExists($pdo, 'users')) {
+        addColumnIfMissing($pdo, 'users', 'google_auth_secret', 'VARCHAR(255) DEFAULT NULL');
+        addColumnIfMissing($pdo, 'users', 'totp_last_counter',  'BIGINT DEFAULT NULL');
+    }
+    $_SESSION['schema_checked'] = true;
+}
+
+function logLoginAttempt($user_id, string $status, string $ip): void
+{
+    global $pdo;
+    if (!tableExists($pdo, 'login_attempts')) return;
+    try {
+        $pdo->prepare("INSERT INTO login_attempts (user_id, attempt_status, ip_address, user_agent) VALUES (?, ?, ?, ?)")
+            ->execute([$user_id, $status, $ip, substr($_SERVER['HTTP_USER_AGENT'] ?? '', 0, 255)]);
+    } catch (PDOException $ex) {
+        error_log('Login attempt logging failed: ' . $ex->getMessage());
+    }
+}
+
+/** นับความล้มเหลว (รหัสผ่านหรือ 2FA ผิด) และล็อกบัญชีเมื่อครบ 5 ครั้ง — ใช้ทั้ง users และ person */
+function registerAccountFailure(PDO $pdo, string $table, $id): void
+{
+    if (!in_array($table, ['users', 'person'], true)) return;
+    try {
+        $pdo->prepare("UPDATE `{$table}` SET failed_login = COALESCE(failed_login,0) + 1 WHERE id = :id")
+            ->execute(['id' => $id]);
+        $pdo->prepare("UPDATE `{$table}` SET locked_until = :lu WHERE id = :id AND failed_login >= :max")
+            ->execute(['lu' => date('Y-m-d H:i:s', time() + LOGIN_LOCK_SEC), 'id' => $id, 'max' => LOGIN_MAX_ATTEMPTS]);
+    } catch (PDOException $ex) {
+        error_log('Update failed_login error: ' . $ex->getMessage());
+    }
+}
+
+function resetAccountFailures(PDO $pdo, string $table, $id): void
+{
+    if (!in_array($table, ['users', 'person'], true)) return;
+    try {
+        $pdo->prepare("UPDATE `{$table}` SET failed_login = 0, locked_until = NULL WHERE id = :id")
+            ->execute(['id' => $id]);
+    } catch (PDOException $ex) {
+        error_log('Reset failed_login error: ' . $ex->getMessage());
+    }
+}
+
+/* ============================================================
+   2) ขั้นตอนล็อกอิน (ตรวจรหัสผ่าน / ข้อมูลประชาชน)
+   ============================================================ */
+
+/** เริ่มขั้นตอนถัดไปหลังรหัสผ่านถูก: ไปตั้งค่า 2FA ครั้งแรก หรือรอยืนยันรหัส 2FA */
+function startSecondFactor(array $identity, bool $hasSecret, string $return_to, string $ip, $logId): void
+{
+    session_regenerate_id(true);
+    clearAuthSession();
+    rotateCsrf();
+    $_SESSION['login_attempts'] = 0;
+
+    if (!$hasSecret) {
+        /* ครั้งแรก: ยังไม่ถือว่าล็อกอิน (logged_in = false) จนกว่า setup_2fa.php จะยืนยันรหัสสำเร็จ */
+        foreach ($identity['session'] as $k => $v) $_SESSION[$k] = $v;
+        $_SESSION['logged_in']       = false;
+        $_SESSION['force_2fa_setup'] = true;
+        $_SESSION['show_2fa_prompt'] = true;
+        $_SESSION['login_success']   = false;
+        $_SESSION['return_to']       = $return_to;
+        logLoginAttempt($logId, 'success', $ip);
+        header('Location: setup_2fa.php');
+        exit;
+    }
+
+    $_SESSION['pending_2fa']    = $identity['pending'];
+    $_SESSION['pending_2fa_at'] = time();
+    $_SESSION['awaiting_2fa']   = true;
+    $_SESSION['logged_in']      = false;
+    $_SESSION['login_success']  = false;
+    $_SESSION['return_to']      = $return_to;
+    header('Location: login.php');
+    exit;
+}
+
+function handleStaffLogin(PDO $pdo, string $return_to): string
+{
+    $email    = trim((string)($_POST['email'] ?? ''));
+    $password = (string)($_POST['password'] ?? '');
+    $ip       = $_SERVER['REMOTE_ADDR'] ?? '';
+    $generic  = 'อีเมลหรือรหัสผ่านไม่ถูกต้อง';
+
+    if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
+        registerFailure();
+        return 'รูปแบบอีเมลไม่ถูกต้อง';
+    }
+    if ($password === '') {
+        registerFailure();
+        return 'กรุณากรอกรหัสผ่าน';
+    }
+
+    $stmt = $pdo->prepare("
+        SELECT id, name, email, password, hospcode, google_auth_secret,
+               status_user, status_active, is_active,
+               m_web, m_doc, m_eoc, m_eve, m_rep, m_set, m_par, m_tcis,
+               failed_login, locked_until
+        FROM users
+        WHERE email = :email AND status_user IN ('admin','user','staff')
+        LIMIT 1
+    ");
+    $stmt->execute(['email' => $email]);
+    $user = $stmt->fetch(PDO::FETCH_ASSOC);
+
+    if (!$user) {
+        password_hash($password, PASSWORD_DEFAULT);   // ใช้เวลาใกล้เคียงกรณีพบอีเมล ลดการเดาว่ามีอีเมลนี้หรือไม่
+        registerFailure();
+        logLoginAttempt(0, 'failed', $ip);
+        return $generic;
+    }
+
+    /* ล็อกอยู่? (ล็อกหมดอายุแล้วให้เริ่มนับใหม่) */
+    if (!empty($user['locked_until'])) {
+        $until = strtotime($user['locked_until']);
+        if ($until !== false && $until > time()) {
+            return 'บัญชีนี้ถูกล็อกชั่วคราว กรุณารออีก ' . (int)ceil(($until - time()) / 60) . ' นาที';
+        }
+        resetAccountFailures($pdo, 'users', $user['id']);
+    }
+
+    if (!password_verify($password, (string)$user['password'])) {
+        registerFailure();
+        registerAccountFailure($pdo, 'users', $user['id']);
+        logLoginAttempt($user['id'], 'failed', $ip);
+        return $generic;
+    }
+
+    /* รหัสผ่านถูกแล้ว จึงค่อยบอกสถานะบัญชี (ไม่เปิดเผยให้คนที่ไม่รู้รหัสผ่าน) */
+    if ((int)$user['is_active'] === 0) {
+        return 'บัญชีนี้ยังไม่ได้รับการอนุมัติการใช้งาน กรุณาติดต่อผู้ดูแลระบบ';
+    }
+    if ((int)$user['status_active'] !== 1) {
+        return 'บัญชีนี้ถูกระงับการใช้งาน กรุณาติดต่อผู้ดูแลระบบ';
+    }
+
+    if (password_needs_rehash((string)$user['password'], PASSWORD_DEFAULT)) {
+        try {
+            $pdo->prepare("UPDATE users SET password = :p WHERE id = :id")
+                ->execute(['p' => password_hash($password, PASSWORD_DEFAULT), 'id' => $user['id']]);
+        } catch (PDOException $ex) {
+            error_log('Password rehash failed: ' . $ex->getMessage());
+        }
+    }
+
+    $perms = [];
+    foreach (['m_web','m_doc','m_eoc','m_eve','m_rep','m_set','m_par','m_tcis'] as $p) {
+        $perms[$p] = $user[$p] ?? 0;
+    }
+    $hasSecret = !empty($user['google_auth_secret']);
+
+    if (!$hasSecret) {
+        resetAccountFailures($pdo, 'users', $user['id']);   // ยังไม่มีรหัส 2FA ให้เดา จึงรีเซ็ตได้
+    }
+
+    startSecondFactor([
+        'session' => array_merge([
+            'user_id'       => $user['id'],
+            'user_name'     => $user['name'],
+            'user_email'    => $user['email'],
+            'user_role'     => $user['status_user'],
+            'user_type'     => 'staff',
+            'user_hospcode' => $user['hospcode'] ?? '',
+            'hospcode'      => $user['hospcode'] ?? '',
+        ], $perms),
+        'pending' => array_merge([
+            'entity_type'   => 'staff',
+            'user_id'       => $user['id'],
+            'user_name'     => $user['name'],
+            'user_email'    => $user['email'],
+            'user_role'     => $user['status_user'],
+            'user_hospcode' => $user['hospcode'] ?? '',
+        ], $perms),
+    ], $hasSecret, $return_to, $ip, $user['id']);
+
+    return '';   // ไม่ถึงตรงนี้ (startSecondFactor จบด้วย exit)
+}
+
+function handleCitizenLogin(PDO $pdo, string $return_to): string
+{
+    $idcard = preg_replace('/[^0-9]/', '', (string)($_POST['idcard'] ?? ''));
+    $mobile = preg_replace('/[^0-9]/', '', (string)($_POST['mobile'] ?? ''));
+    $ip     = $_SERVER['REMOTE_ADDR'] ?? '';
+
+    if (strlen($idcard) !== 13) {
+        registerFailure();
+        return 'เลขบัตรประชาชนต้องมี 13 หลัก';
+    }
+    if (strlen($mobile) < 9 || strlen($mobile) > 10) {
+        registerFailure();
+        return 'เบอร์โทรศัพท์ไม่ถูกต้อง (ต้องมี 9-10 หลัก)';
+    }
+
+    $stmt = $pdo->prepare("
+        SELECT * FROM person
+        WHERE REPLACE(REPLACE(idcard,' ',''),'-','') = :idcard
+          AND REPLACE(REPLACE(mobile,' ',''),'-','') = :mobile
+        LIMIT 1
+    ");
+    $stmt->execute(['idcard' => $idcard, 'mobile' => $mobile]);
+    $person = $stmt->fetch(PDO::FETCH_ASSOC);
+
+    if (!$person) {
+        registerFailure();
+        logLoginAttempt(0, 'failed', $ip);
+        return 'เลขบัตรประชาชนหรือเบอร์โทรศัพท์ไม่ถูกต้อง';
+    }
+    if (!empty($person['status']) && strtolower($person['status']) === 'inactive') {
+        registerFailure();
+        return 'บัญชีประชาชนนี้ถูกระงับการใช้งานอยู่';
+    }
+    if (!empty($person['locked_until'])) {   // ล็อกจากการกรอกรหัส 2FA ผิดหลายครั้ง
+        $until = strtotime($person['locked_until']);
+        if ($until !== false && $until > time()) {
+            return 'บัญชีนี้ถูกล็อกชั่วคราว กรุณารออีก ' . (int)ceil(($until - time()) / 60) . ' นาที';
+        }
+        resetAccountFailures($pdo, 'person', $person['id']);
+    }
+
+    try {   // upsert แบบ atomic (idcard เป็น UNIQUE)
+        $pdo->prepare("INSERT INTO eoc_pop_person (idcard, login_date) VALUES (:idcard, NOW())
+                       ON DUPLICATE KEY UPDATE login_date = NOW()")
+            ->execute(['idcard' => $person['idcard']]);
+    } catch (PDOException $ex) {
+        error_log('eoc_pop_person upsert failed: ' . $ex->getMessage());
+    }
+
+    $name      = $person['fullname'] ?? $person['name'] ?? 'ประชาชน';
+    $hasSecret = !empty($person['google_auth_secret']);
+
+    startSecondFactor([
+        'session' => [
+            'person_id'     => $person['id'],
+            'person_idcard' => $person['idcard'],
+            'person_mobile' => $person['mobile'],
+            'person_name'   => $name,
+            'user_role'     => 'citizen',
+            'user_type'     => 'citizen',
+            'user_hospcode' => $person['hospcode'] ?? '',
+            'm_web'         => $person['m_web'] ?? 0,
+        ],
+        'pending' => [
+            'entity_type'   => 'citizen',
+            'person_id'     => $person['id'],
+            'person_idcard' => $person['idcard'],
+            'person_mobile' => $person['mobile'],
+            'person_name'   => $name,
+            'user_hospcode' => $person['hospcode'] ?? '',
+            'm_web'         => $person['m_web'] ?? 0,
+        ],
+    ], $hasSecret, $return_to, $ip, $person['id']);
+
+    return '';
+}
+
+/* ============================================================
+   3) ขั้นตอนยืนยันรหัส 2FA
+   ============================================================ */
+function failPending(string $message): void
+{
+    unset($_SESSION['awaiting_2fa'], $_SESSION['pending_2fa'], $_SESSION['pending_2fa_at'], $_SESSION['return_to']);
+    $_SESSION['login_error'] = $message;
+    header('Location: login.php');
+    exit;
+}
+
+/** ตั้งค่าเซสชันที่ล็อกอินสมบูรณ์ แล้วคืน URL ที่จะไปต่อ */
+function finalizeLogin(PDO $pdo, array $pending): string
+{
+    $entity   = $pending['entity_type'] ?? 'citizen';
+    $return   = (string)($_SESSION['return_to'] ?? '');
+    $return   = isSafeReturnUrl($return) ? $return : '';
+
+    session_regenerate_id(true);
+    clearAuthSession();
+    rotateCsrf();
+
+    resetAccountFailures($pdo, $entity === 'staff' ? 'users' : 'person', $pending[$entity === 'staff' ? 'user_id' : 'person_id']);
+
+    $_SESSION['logged_in']      = true;
+    $_SESSION['last_activity']  = time();
+    $_SESSION['login_time']     = time();
+    $_SESSION['login_attempts'] = 0;
+
+    if ($entity === 'staff') {
+        $_SESSION['user_id']       = $pending['user_id'];
+        $_SESSION['user_name']     = $pending['user_name'];
+        $_SESSION['user_email']    = $pending['user_email'];
+        $_SESSION['user_role']     = $pending['user_role'];
+        $_SESSION['user_type']     = 'staff';
+        $_SESSION['user_hospcode'] = $pending['user_hospcode'] ?? '';
+        $_SESSION['hospcode']      = $pending['user_hospcode'] ?? '';
+        foreach (['m_web','m_doc','m_eoc','m_eve','m_rep','m_set','m_par','m_tcis'] as $p) {
+            $_SESSION[$p] = $pending[$p] ?? 0;
+        }
+        $_SESSION['login_success'] = true;
+        return $return !== '' ? $return : dashboardFor((string)$pending['user_role']);
+    }
+
+    $_SESSION['person_id']     = $pending['person_id'];
+    $_SESSION['person_idcard'] = $pending['person_idcard'];
+    $_SESSION['person_mobile'] = $pending['person_mobile'];
+    $_SESSION['person_name']   = $pending['person_name'];
+    $_SESSION['user_role']     = 'citizen';
+    $_SESSION['user_type']     = 'citizen';
+    $_SESSION['user_hospcode'] = $pending['user_hospcode'] ?? '';
+    $_SESSION['m_web']         = $pending['m_web'] ?? 0;
+
+    if ((int)$_SESSION['m_web'] === 1) {
+        $_SESSION['login_success'] = true;
+        $_SESSION['visitor']       = false;
+    } else {
+        $_SESSION['login_success']   = false;
+        $_SESSION['visitor']         = true;
+        $_SESSION['visitor_message'] = true;
+    }
+    return $return !== '' ? $return : 'main.php';
+}
+
+function handleVerify2FA(PDO $pdo): string
+{
+    $pending = $_SESSION['pending_2fa'] ?? null;
+    if (empty($_SESSION['awaiting_2fa']) || !is_array($pending)) {
+        failPending('เซสชันหมดอายุ กรุณาเข้าสู่ระบบใหม่');
+    }
+    if (time() - (int)($_SESSION['pending_2fa_at'] ?? 0) > PENDING_2FA_TTL) {
+        failPending('หมดเวลายืนยัน 2FA กรุณาเข้าสู่ระบบใหม่');
+    }
+
+    $code = preg_replace('/\s+/', '', (string)($_POST['otp_code'] ?? ''));
+    if ($code === '') {
+        return 'กรุณากรอกรหัสยืนยัน 2FA';
+    }
+    if (!preg_match('/^[0-9]{6}$/', $code)) {
+        return 'รหัสยืนยันต้องเป็นตัวเลข 6 หลัก';
+    }
+
+    $entity  = $pending['entity_type'] ?? 'citizen';
+    $table   = ($entity === 'staff') ? 'users' : 'person';     // whitelist เท่านั้น
+    $idValue = ($entity === 'staff') ? ($pending['user_id'] ?? null) : ($pending['person_id'] ?? null);
+    $ip      = $_SERVER['REMOTE_ADDR'] ?? '';
+
+    if (empty($idValue)) {
+        failPending('ไม่พบข้อมูลบัญชีสำหรับยืนยัน 2FA');
+    }
+
+    $hasCounter = columnExists($pdo, $table, 'totp_last_counter');
+    $hasLock    = columnExists($pdo, $table, 'locked_until');
+    $stmt = $pdo->prepare(
+        "SELECT google_auth_secret" . ($hasCounter ? ', totp_last_counter' : '') . ($hasLock ? ', locked_until' : '') .
+        " FROM `{$table}` WHERE id = :id LIMIT 1"
+    );
+    $stmt->execute(['id' => $idValue]);
+    $row = $stmt->fetch(PDO::FETCH_ASSOC);
+
+    if (!$row || empty($row['google_auth_secret'])) {
+        failPending('ไม่พบการตั้งค่า 2FA ของบัญชีนี้');
+    }
+
+    if ($hasLock && !empty($row['locked_until']) && strtotime($row['locked_until']) > time()) {
+        failPending('บัญชีนี้ถูกล็อกชั่วคราว กรุณาลองใหม่ภายหลัง');
+    }
+
+    $last    = ($hasCounter && $row['totp_last_counter'] !== null) ? (int)$row['totp_last_counter'] : null;
+    $matched = verifyTOTPCounter($row['google_auth_secret'], $code, 1, 30, $last);
+
+    /* กันใช้รหัสซ้ำ: อัปเดต counter แบบมีเงื่อนไข — ถ้าถูกใช้ไปก่อนแล้ว (rowCount != 1) ถือว่าไม่ผ่าน */
+    if ($matched !== null && $hasCounter) {
+        $upd = $pdo->prepare(
+            "UPDATE `{$table}` SET totp_last_counter = :c
+             WHERE id = :id AND (totp_last_counter IS NULL OR totp_last_counter < :c2)"
+        );
+        $upd->execute(['c' => $matched, 'id' => $idValue, 'c2' => $matched]);
+        if ($upd->rowCount() !== 1) {
+            $matched = null;
+        }
+    }
+
+    if ($matched === null) {
+        registerFailure();
+        registerAccountFailure($pdo, $table, $idValue);
+        logLoginAttempt($idValue, 'failed_2fa', $ip);
+
+        if ((int)$_SESSION['login_attempts'] >= LOGIN_MAX_ATTEMPTS) {
+            failPending('พยายามยืนยัน 2FA ผิดหลายครั้ง กรุณาเข้าสู่ระบบใหม่ภายหลัง');
+        }
+        return 'รหัส 2FA ไม่ถูกต้องหรือถูกใช้ไปแล้ว กรุณารอรหัสใหม่แล้วลองอีกครั้ง';
+    }
+
+    logLoginAttempt($idValue, 'success', $ip);
+    return '__OK__' . finalizeLogin($pdo, $pending);
+}
+
+/* ============================================================
+   4) Main
+   ============================================================ */
+ensureSchemaOnce($pdo);
+
+if (empty($_SESSION['csrf_token'])) {
+    rotateCsrf();
+}
+
+/* return URL (ตรวจก่อนเก็บ) */
+$return_raw = $_POST['return'] ?? $_GET['return'] ?? '';
+$return_to  = (is_string($return_raw) && isSafeReturnUrl($return_raw)) ? $return_raw : '';
+
+/* pending 2FA หมดอายุ */
+if (!empty($_SESSION['awaiting_2fa'])
+    && (time() - (int)($_SESSION['pending_2fa_at'] ?? 0)) > PENDING_2FA_TTL
+    && $_SERVER['REQUEST_METHOD'] !== 'POST') {
+    unset($_SESSION['awaiting_2fa'], $_SESSION['pending_2fa'], $_SESSION['pending_2fa_at'], $_SESSION['return_to']);
+    $_SESSION['login_error'] = 'หมดเวลายืนยัน 2FA กรุณาเข้าสู่ระบบใหม่';
+}
+
+/* ล็อกอินสมบูรณ์อยู่แล้ว → ไปหน้าหลัก */
+if ($_SERVER['REQUEST_METHOD'] !== 'POST'
+    && ($_SESSION['logged_in'] ?? false) === true
+    && empty($_SESSION['awaiting_2fa'])) {
+    header('Location: ' . dashboardFor((string)($_SESSION['user_role'] ?? '')));
+    exit;
+}
+
+$error         = (string)($_SESSION['login_error'] ?? '');
+unset($_SESSION['login_error']);
+$selected_role = normalizeRole($_SESSION['selected_role'] ?? 'staff');
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    $action = is_string($_POST['action'] ?? null) ? $_POST['action'] : '';
+
+    if (isset($_POST['user_type'])) {
+        $selected_role = normalizeRole($_POST['user_type']);
+        $_SESSION['selected_role'] = $selected_role;
+    }
+
+    $csrf = $_POST['csrf_token'] ?? '';
+    if (!is_string($csrf) || !hash_equals($_SESSION['csrf_token'], $csrf)) {
+        $error = 'คำขอไม่ถูกต้องหรือหมดอายุ กรุณาลองใหม่อีกครั้ง';
+        registerFailure();
+
+    } elseif ($action === 'cancel_2fa') {
+        unset($_SESSION['awaiting_2fa'], $_SESSION['pending_2fa'], $_SESSION['pending_2fa_at'], $_SESSION['return_to']);
+        $_SESSION['login_attempts'] = 0;
+        $_SESSION['login_error']    = 'ยกเลิกการเข้าสู่ระบบ';
+        header('Location: login.php');
+        exit;
+
+    } elseif ($action === 'cancel_setup') {          // ส่งมาจาก setup_2fa.php ระหว่างตั้งค่า 2FA ครั้งแรก
+        clearAuthSession();
+        rotateCsrf();
+        $_SESSION['login_error'] = 'ยกเลิกการตั้งค่า 2FA กรุณาเข้าสู่ระบบใหม่เมื่อพร้อม';
+        header('Location: login.php');
+        exit;
+
+    } elseif ($action === 'login') {
+        if (($remain = lockRemaining()) > 0) {
+            $error = lockMessage($remain);
+        } else {
+            $error = ($selected_role === 'staff')
+                ? handleStaffLogin($pdo, $return_to)
+                : handleCitizenLogin($pdo, $return_to);
+        }
+
+    } elseif ($action === 'verify_2fa') {
+        if (($remain = lockRemaining()) > 0) {
+            $error = lockMessage($remain, 'ยืนยัน 2FA');
+        } else {
+            $result = handleVerify2FA($pdo);
+            if (strncmp($result, '__OK__', 6) === 0) {
+                header('Location: ' . substr($result, 6));
+                exit;
+            }
+            $error = $result;
+        }
+    }
+}
+
+$awaiting_2fa = !empty($_SESSION['awaiting_2fa']);
+?>
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="robots" content="noindex, nofollow">
+    <title>เข้าสู่ระบบ - สำนักงานสาธารณสุขอำเภอเทพา</title>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Kanit:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+    <style nonce="<?= e($csp_nonce) ?>">
+        :root {
+            --green-900:#0a4c3a; --green-700:#1a7a5a; --green-500:#2a9a7a; --gold:#f6c445;
+            --ink:#1a3a3a; --muted:#5a7a6a; --line:#dbe5e0; --surface:#f8fbfa;
+            --danger:#c53030; --danger-bg:#fff5f5; --danger-line:#fed7d7;
+        }
+        *,*::before,*::after { margin:0; padding:0; box-sizing:border-box; }
+        html { -webkit-text-size-adjust:100%; }
+        body {
+            font-family:'Kanit', system-ui, -apple-system, 'Segoe UI', Tahoma, sans-serif; color:var(--ink);
+            min-height:100vh; min-height:100dvh; position:relative; overflow-x:hidden;
+            background:linear-gradient(135deg,var(--green-900) 0%,var(--green-700) 40%,var(--green-500) 100%);
+            display:flex; align-items:center; justify-content:center; padding:1rem;
+        }
+        body::before {
+            content:''; position:absolute; inset:0; pointer-events:none; opacity:.3;
+            background:no-repeat bottom / cover url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1440 320'%3E%3Cpath fill='rgba(255,255,255,0.05)' d='M0,96L48,112C96,128,192,160,288,160C384,160,480,128,576,122.7C672,117,768,139,864,154.7C960,171,1056,181,1152,165.3C1248,149,1344,107,1392,85.3L1440,64L1440,320L0,320Z'/%3E%3C/svg%3E");
+        }
+        .hidden { display:none !important; }
+
+        .login-wrapper { position:relative; z-index:1; width:100%; max-width:1200px; display:flex; align-items:center; justify-content:center; gap:2rem; flex-wrap:wrap; }
+
+        /* ---- hero ---- */
+        .hero-left { flex:1; min-width:300px; max-width:500px; padding:2rem; color:#fff; }
+        .brand-icon { display:inline-flex; align-items:center; justify-content:center; width:80px; height:80px; margin-bottom:1.5rem;
+            background:rgba(255,255,255,.15); border-radius:24px; box-shadow:0 8px 32px rgba(0,0,0,.15); color:var(--gold); font-size:2.8rem;
+            animation:float 6s ease-in-out infinite; }
+        @keyframes float { 0%,100%{transform:translateY(0)} 50%{transform:translateY(-12px)} }
+        .hero-left h1 { font-size:2.4rem; font-weight:700; margin-bottom:.5rem; text-shadow:0 2px 20px rgba(0,0,0,.2); }
+        .org-name { font-size:1.3rem; font-weight:600; color:var(--gold); margin-bottom:.5rem; }
+        .sub-title { font-size:1.05rem; opacity:.9; margin-bottom:1.5rem; }
+        .hero-stats { display:flex; flex-direction:column; gap:1rem; }
+        .stat-item { background:rgba(255,255,255,.08); border:1px solid rgba(255,255,255,.06); border-radius:16px; padding:1rem 1.5rem; display:flex; align-items:center; gap:1rem; }
+        .stat-icon { width:48px; height:48px; flex:0 0 48px; background:rgba(246,196,69,.2); border-radius:14px; display:flex; align-items:center; justify-content:center; font-size:1.4rem; color:var(--gold); }
+        .stat-text .number { font-size:1.6rem; font-weight:700; color:var(--gold); display:block; line-height:1.2; }
+        .stat-text .label { font-size:.85rem; opacity:.85; }
+        .hero-social { margin-top:2rem; display:flex; gap:1rem; justify-content:center; opacity:.6; font-size:1.5rem; }
+
+        /* ---- card ---- */
+        .login-card { flex:1; min-width:320px; max-width:440px; background:#fff; border-radius:1.75rem; padding:2.25rem 2rem; box-shadow:0 25px 60px rgba(10,76,58,.28); }
+        .card-header { text-align:center; margin-bottom:1.75rem; }
+        .icon-wrap { display:inline-flex; align-items:center; justify-content:center; width:68px; height:68px; margin-bottom:.9rem; border-radius:18px; color:#fff; font-size:2rem; background:linear-gradient(135deg,var(--green-900),var(--green-700)); }
+        .card-header h2 { font-size:1.6rem; font-weight:600; color:var(--green-900); line-height:1.3; }
+        .card-header p { color:var(--muted); font-size:.95rem; margin-top:.25rem; }
+
+        .btn-back-home { display:inline-flex; align-items:center; gap:.5rem; color:var(--muted); font-size:.9rem; font-weight:500; text-decoration:none; margin-bottom:.75rem; background:none; border:0; cursor:pointer; font-family:inherit; }
+        .btn-back-home:hover { color:var(--green-900); }
+
+        .role-selector { display:grid; grid-template-columns:1fr 1fr; gap:.8rem; margin-bottom:1.5rem; }
+        .role-btn { padding:.7rem .5rem; border-radius:14px; border:2px solid var(--line); background:#fff; font-family:inherit; font-weight:600; font-size:.95rem; color:#4a6a5a; cursor:pointer; transition:background .2s,border-color .2s; display:flex; align-items:center; justify-content:center; gap:8px; }
+        .role-btn.active { background:linear-gradient(135deg,var(--green-900),var(--green-700)); color:#fff; border-color:transparent; }
+        .role-btn:not(.active):hover { background:#f0f7f4; border-color:var(--green-700); }
+
+        .input-group { position:relative; margin-bottom:1rem; }
+        .input-icon { position:absolute; left:1rem; top:50%; transform:translateY(-50%); color:#8aae9e; font-size:1rem; pointer-events:none; }
+        .input-field { width:100%; padding:.8rem 1rem .8rem 2.8rem; border:2px solid var(--line); border-radius:14px; font-family:inherit; font-size:1rem; background:var(--surface); color:var(--ink); transition:border-color .2s, box-shadow .2s; }
+        .input-field:focus { outline:none; border-color:var(--green-700); background:#fff; box-shadow:0 0 0 4px rgba(26,122,90,.14); }
+        .input-field:focus + .input-icon { color:var(--green-700); }
+        .input-field::placeholder { color:#94aaa0; }
+        .input-field-with-toggle { padding-right:3rem; }
+        .password-toggle { position:absolute; right:.5rem; top:50%; transform:translateY(-50%); background:none; border:0; color:#8aae9e; cursor:pointer; font-size:1.1rem; width:2.4rem; height:2.4rem; border-radius:10px; }
+        .password-toggle:hover { color:var(--green-700); }
+        .field-hint { font-size:.82rem; color:var(--muted); margin:-.25rem 0 1rem; display:flex; gap:6px; align-items:flex-start; }
+
+        .otp-input { text-align:center; font-size:1.5rem; letter-spacing:.5rem; padding-left:1rem; }
+        .otp-input::placeholder { letter-spacing:normal; font-size:1rem; }
+
+        .btn-login { width:100%; padding:.9rem; border:0; border-radius:14px; background:linear-gradient(135deg,var(--green-900),var(--green-700)); color:#fff; font-family:inherit; font-size:1.05rem; font-weight:600; cursor:pointer; transition:transform .15s, box-shadow .15s; display:flex; align-items:center; justify-content:center; gap:10px; }
+        .btn-login:hover { transform:translateY(-2px); box-shadow:0 8px 28px rgba(10,76,58,.3); }
+        .btn-login:disabled { opacity:.7; cursor:progress; transform:none; box-shadow:none; }
+        .btn-login:focus-visible, .btn-back-home:focus-visible, .role-btn:focus-visible, .password-toggle:focus-visible, .register-link:focus-visible { outline:3px solid #8fd3b8; outline-offset:2px; }
+        .btn-cancel { margin:.9rem auto 0; display:flex; }
+
+        .alert-error { background:var(--danger-bg); border:1px solid var(--danger-line); border-radius:12px; padding:.8rem 1rem; margin-bottom:1rem; color:var(--danger); font-size:.92rem; display:flex; gap:.6rem; align-items:flex-start; }
+        .alert-error i { margin-top:.2rem; }
+
+        .login-footer { margin-top:1.5rem; padding-top:1.25rem; border-top:1px solid var(--line); text-align:center; }
+        .footer-links { display:flex; justify-content:center; gap:1.5rem; flex-wrap:wrap; margin-bottom:.8rem; }
+        .footer-links a { color:var(--muted); font-size:.85rem; text-decoration:none; display:inline-flex; align-items:center; gap:4px; }
+        .footer-links a:hover { color:var(--green-900); }
+        .register-link { display:inline-block; color:var(--green-700); font-weight:600; text-decoration:none; }
+        .register-link:hover { text-decoration:underline; }
+        .footer-note { margin-top:.8rem; font-size:.8rem; color:var(--muted); }
+        .footer-note i { color:var(--green-700); }
+
+        @media (max-width:768px) {
+            .login-wrapper { flex-direction:column; }
+            .hero-left { max-width:100%; text-align:center; padding:1rem; }
+            .brand-icon { margin:0 auto 1rem; }
+            .hero-left h1 { font-size:1.9rem; }
+            .stat-item { text-align:left; }
+            .login-card { max-width:100%; padding:1.75rem 1.25rem; }
+        }
+        @media (max-width:480px) {
+            .hero-left h1 { font-size:1.6rem; }
+            .stat-text .number { font-size:1.3rem; }
+            .card-header h2 { font-size:1.4rem; }
+            .role-btn { font-size:.85rem; }
+            .login-card { padding:1.5rem 1rem; border-radius:1.4rem; }
+        }
+        @media (prefers-reduced-motion:reduce) { .brand-icon { animation:none; } .btn-login { transition:none; } .btn-login:hover { transform:none; } }
+    </style>
+</head>
+<body>
+<div class="login-wrapper">
+    <aside class="hero-left">
+        <div class="brand-icon" aria-hidden="true"><i class="fas fa-heartbeat"></i></div>
+        <h1>ระบบจัดการสมาชิก</h1>
+        <div class="org-name">สำนักงานสาธารณสุขอำเภอเทพา</div>
+        <p class="sub-title">ดูแลสุขภาพชุมชน อำเภอเทพา จังหวัดสงขลา</p>
+        <div class="hero-stats">
+            <div class="stat-item">
+                <div class="stat-icon" aria-hidden="true"><i class="fas fa-user-md"></i></div>
+                <div class="stat-text"><span class="number">500+</span><span class="label">บุคลากรทางการแพทย์</span></div>
+            </div>
+            <div class="stat-item">
+                <div class="stat-icon" aria-hidden="true"><i class="fas fa-hospital"></i></div>
+                <div class="stat-text"><span class="number">150+</span><span class="label">หน่วยงานที่เข้าร่วม</span></div>
+            </div>
+            <div class="stat-item">
+                <div class="stat-icon" aria-hidden="true"><i class="fas fa-users"></i></div>
+                <div class="stat-text"><span class="number">50,000+</span><span class="label">ผู้รับบริการ</span></div>
+            </div>
+        </div>
+        <div class="hero-social" aria-hidden="true">
+            <i class="fab fa-line"></i><i class="fab fa-facebook"></i><i class="fab fa-twitter"></i>
+        </div>
+    </aside>
+
+    <main class="login-card">
+        <a href="main.php" class="btn-back-home"><i class="fas fa-arrow-left" aria-hidden="true"></i> กลับหน้าหลัก</a>
+
+        <?php if (!$awaiting_2fa): ?>
+        <!-- ===================== ฟอร์มเข้าสู่ระบบ ===================== -->
+        <div class="card-header">
+            <div class="icon-wrap" aria-hidden="true"><i class="fas fa-shield-alt"></i></div>
+            <h2>ยินดีต้อนรับ</h2>
+            <p>เข้าสู่ระบบเพื่อใช้งานระบบจัดการสมาชิก</p>
+        </div>
+
+        <div class="role-selector" role="group" aria-label="เลือกประเภทผู้ใช้">
+            <button type="button" id="btn-staff" class="role-btn<?= $selected_role === 'staff' ? ' active' : '' ?>" aria-pressed="<?= $selected_role === 'staff' ? 'true' : 'false' ?>">
+                <i class="fas fa-user-md" aria-hidden="true"></i> เจ้าหน้าที่
+            </button>
+            <button type="button" id="btn-citizen" class="role-btn<?= $selected_role === 'citizen' ? ' active' : '' ?>" aria-pressed="<?= $selected_role === 'citizen' ? 'true' : 'false' ?>">
+                <i class="fas fa-user" aria-hidden="true"></i> ประชาชน
+            </button>
+        </div>
+
+        <div id="clientError" class="alert-error<?= $error === '' ? ' hidden' : '' ?>" role="alert" aria-live="assertive">
+            <i class="fas fa-exclamation-circle" aria-hidden="true"></i><span id="clientErrorText"><?= e($error) ?></span>
+        </div>
+
+        <form method="post" id="loginForm" novalidate>
+            <input type="hidden" name="csrf_token" value="<?= e($_SESSION['csrf_token']) ?>">
+            <input type="hidden" name="action" value="login">
+            <input type="hidden" name="user_type" id="user_type" value="<?= e($selected_role) ?>">
+            <input type="hidden" name="return" value="<?= e($return_to) ?>">
+
+            <div id="staff-fields" class="<?= $selected_role === 'staff' ? '' : 'hidden' ?>">
+                <div class="input-group">
+                    <input type="email" name="email" id="email" class="input-field" placeholder="name@hospital.or.th"
+                           aria-label="อีเมล" autocomplete="username" maxlength="190"
+                           <?= $selected_role === 'staff' ? 'required' : 'disabled' ?>>
+                    <i class="fas fa-envelope input-icon" aria-hidden="true"></i>
+                </div>
+                <div class="input-group">
+                    <input type="password" name="password" id="password" class="input-field input-field-with-toggle" placeholder="รหัสผ่าน"
+                           aria-label="รหัสผ่าน" autocomplete="current-password"
+                           <?= $selected_role === 'staff' ? 'required' : 'disabled' ?>>
+                    <i class="fas fa-lock input-icon" aria-hidden="true"></i>
+                    <button type="button" class="password-toggle" id="togglePassword" aria-label="แสดงรหัสผ่าน" aria-pressed="false">
+                        <i class="fas fa-eye" id="passwordIcon" aria-hidden="true"></i>
+                    </button>
+                </div>
+            </div>
+
+            <div id="citizen-fields" class="<?= $selected_role === 'citizen' ? '' : 'hidden' ?>">
+                <div class="input-group">
+                    <input type="text" name="idcard" id="idcard" class="input-field" placeholder="เลขบัตรประชาชน 13 หลัก"
+                           aria-label="เลขบัตรประชาชน 13 หลัก" inputmode="numeric" maxlength="13" autocomplete="off"
+                           <?= $selected_role === 'citizen' ? 'required' : 'disabled' ?>>
+                    <i class="fas fa-id-card input-icon" aria-hidden="true"></i>
+                </div>
+                <div class="input-group">
+                    <input type="tel" name="mobile" id="mobile" class="input-field" placeholder="เบอร์โทรศัพท์"
+                           aria-label="เบอร์โทรศัพท์" inputmode="numeric" maxlength="10" autocomplete="tel-national"
+                           <?= $selected_role === 'citizen' ? 'required' : 'disabled' ?>>
+                    <i class="fas fa-phone-alt input-icon" aria-hidden="true"></i>
+                </div>
+                <p class="field-hint"><i class="fas fa-info-circle" aria-hidden="true"></i> กรอกเลขบัตรประชาชน 13 หลักและเบอร์โทรศัพท์ที่เคยลงทะเบียนไว้</p>
+            </div>
+
+            <button type="submit" class="btn-login" id="btnLogin">
+                <i class="fas fa-sign-in-alt" aria-hidden="true"></i> เข้าสู่ระบบ
+            </button>
+        </form>
+
+        <?php else: ?>
+        <!-- ===================== ฟอร์มยืนยัน 2FA ===================== -->
+        <div class="card-header">
+            <div class="icon-wrap" aria-hidden="true"><i class="fas fa-shield-alt"></i></div>
+            <h2>ยืนยันตัวตน 2 ขั้นตอน</h2>
+            <p>กรอกรหัส 6 หลักจากแอป Google / Microsoft Authenticator รหัสนี้ต้องยืนยันภายใน 5 นาที</p>
+        </div>
+
+        <?php if ($error !== ''): ?>
+            <div class="alert-error" role="alert"><i class="fas fa-exclamation-circle" aria-hidden="true"></i><span><?= e($error) ?></span></div>
+        <?php endif; ?>
+
+        <form method="post" id="form2fa" autocomplete="off">
+            <input type="hidden" name="csrf_token" value="<?= e($_SESSION['csrf_token']) ?>">
+            <input type="hidden" name="action" value="verify_2fa">
+            <div class="input-group">
+                <input type="text" name="otp_code" id="otp_code" maxlength="6" class="input-field otp-input"
+                       placeholder="000000" aria-label="รหัส 6 หลักจากแอป Authenticator"
+                       inputmode="numeric" pattern="[0-9]{6}" autocomplete="one-time-code" required>
+            </div>
+            <button type="submit" class="btn-login" id="btnVerify2fa">
+                <i class="fas fa-check-circle" aria-hidden="true"></i> ยืนยันเข้าสู่ระบบ
+            </button>
+        </form>
+
+        <form method="post" id="formCancel2fa">
+            <input type="hidden" name="csrf_token" value="<?= e($_SESSION['csrf_token']) ?>">
+            <input type="hidden" name="action" value="cancel_2fa">
+            <button type="submit" class="btn-back-home btn-cancel"><i class="fas fa-arrow-left" aria-hidden="true"></i> กลับไปที่หน้าเข้าสู่ระบบ</button>
+        </form>
+        <?php endif; ?>
+
+        <div class="login-footer">
+            <div class="footer-links">
+                <a href="#"><i class="fas fa-lock" aria-hidden="true"></i> ความปลอดภัย</a>
+                <a href="#"><i class="fas fa-question-circle" aria-hidden="true"></i> ช่วยเหลือ</a>
+                <a href="#"><i class="fas fa-phone-alt" aria-hidden="true"></i> ติดต่อเรา</a>
+            </div>
+            <a href="register.php" class="register-link"><i class="fas fa-user-plus" aria-hidden="true"></i> ยังไม่มีบัญชี? ลงทะเบียนที่นี่</a>
+            <p class="footer-note"><i class="fas fa-shield-alt" aria-hidden="true"></i> บัญชีของคุณได้รับการปกป้องด้วยการยืนยันตัวตน 2 ขั้นตอน (2FA)</p>
+        </div>
+    </main>
+</div>
+
+<script nonce="<?= e($csp_nonce) ?>">
+(function () {
+    'use strict';
+    var $ = function (id) { return document.getElementById(id); };
+
+    /* ---------- แสดงข้อความผิดพลาดในหน้า ---------- */
+    var errBox = $('clientError'), errText = $('clientErrorText');
+    function showError(msg) {
+        if (!errBox) return;
+        errText.textContent = msg;
+        errBox.classList.remove('hidden');
+    }
+    function clearError() { if (errBox) errBox.classList.add('hidden'); }
+
+    /* ---------- แสดง/ซ่อนรหัสผ่าน ---------- */
+    var toggle = $('togglePassword'), pwd = $('password'), icon = $('passwordIcon');
+    if (toggle && pwd && icon) {
+        toggle.addEventListener('click', function () {
+            var show = pwd.type === 'password';
+            pwd.type = show ? 'text' : 'password';
+            icon.className = show ? 'fas fa-eye-slash' : 'fas fa-eye';
+            toggle.setAttribute('aria-pressed', show ? 'true' : 'false');
+            toggle.setAttribute('aria-label', show ? 'ซ่อนรหัสผ่าน' : 'แสดงรหัสผ่าน');
+        });
+    }
+
+    /* ---------- สลับประเภทผู้ใช้ (ช่องที่ซ่อนจะ disabled เพื่อไม่ถูกส่งและไม่ติด required) ---------- */
+    var btnStaff = $('btn-staff'), btnCitizen = $('btn-citizen');
+    var staffBox = $('staff-fields'), citizenBox = $('citizen-fields'), typeInput = $('user_type');
+
+    function setGroup(box, enabled) {
+        box.classList.toggle('hidden', !enabled);
+        Array.prototype.forEach.call(box.querySelectorAll('input'), function (el) {
+            el.disabled = !enabled;
+            el.required = enabled;
+        });
+    }
+    function setRole(role) {
+        var isStaff = role === 'staff';
+        btnStaff.classList.toggle('active', isStaff);
+        btnCitizen.classList.toggle('active', !isStaff);
+        btnStaff.setAttribute('aria-pressed', isStaff ? 'true' : 'false');
+        btnCitizen.setAttribute('aria-pressed', isStaff ? 'false' : 'true');
+        setGroup(staffBox, isStaff);
+        setGroup(citizenBox, !isStaff);
+        typeInput.value = isStaff ? 'staff' : 'citizen';
+        clearError();
+    }
+    if (btnStaff && btnCitizen) {
+        btnStaff.addEventListener('click', function () { setRole('staff'); });
+        btnCitizen.addEventListener('click', function () { setRole('citizen'); });
+    }
+
+    /* ---------- รับเฉพาะตัวเลขในช่องบัตรประชาชน/เบอร์โทร ---------- */
+    ['idcard', 'mobile'].forEach(function (id) {
+        var el = $(id);
+        if (el) el.addEventListener('input', function () { this.value = this.value.replace(/\D/g, ''); });
+    });
+
+    /* ---------- ตรวจข้อมูลก่อนส่ง (เซิร์ฟเวอร์ตรวจซ้ำเสมอ) ---------- */
+    var loginForm = $('loginForm');
+    if (loginForm) {
+        loginForm.addEventListener('submit', function (ev) {
+            var msg = '';
+            if (typeInput.value === 'staff') {
+                if (!$('email').value.trim() || !$('password').value) msg = 'กรุณากรอกอีเมลและรหัสผ่าน';
+            } else {
+                var id = $('idcard').value.replace(/\D/g, ''), tel = $('mobile').value.replace(/\D/g, '');
+                if (!id || !tel)                          msg = 'กรุณากรอกเลขบัตรประชาชนและเบอร์โทรศัพท์';
+                else if (id.length !== 13)                msg = 'เลขบัตรประชาชนต้องมี 13 หลัก';
+                else if (tel.length < 9 || tel.length > 10) msg = 'เบอร์โทรศัพท์ต้องมี 9-10 หลัก';
+            }
+            if (msg) { ev.preventDefault(); showError(msg); return; }
+            var btn = $('btnLogin'); if (btn) btn.disabled = true;   // กันกดซ้ำ
+        });
+    }
+
+    /* ---------- ช่อง OTP: เฉพาะตัวเลข, ส่งอัตโนมัติเมื่อครบ 6 หลัก (ครั้งเดียว) ---------- */
+    var otp = $('otp_code'), form2fa = $('form2fa');
+    if (otp && form2fa) {
+        var sent = false;
+        otp.focus();
+        otp.addEventListener('input', function () {
+            this.value = this.value.replace(/\D/g, '').slice(0, 6);
+            if (this.value.length === 6 && !sent) {
+                sent = true;
+                var b = $('btnVerify2fa'); if (b) b.disabled = true;
+                form2fa.submit();
+            }
+        });
+    }
+})();
+</script>
+</body>
+</html>

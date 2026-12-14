@@ -1,0 +1,3 @@
+# Deny all web access to log files (PHP can still write files via filesystem)
+Require all denied
+Deny from all

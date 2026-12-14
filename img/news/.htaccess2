@@ -1,0 +1,42 @@
+# ============================================================
+# .htaccess สำหรับโฟลเดอร์ img/news (ไฟล์อัปโหลด)
+# ============================================================
+
+# ป้องกันการเรียกไฟล์ PHP ทุกประเภท
+<FilesMatch "\.(php|phtml|php3|php4|php5|phps|phar|shtml|pl|py|jsp|asp|aspx|cgi|sh|bash|exe|bat|htaccess)$">
+    Require all denied
+</FilesMatch>
+
+# ป้องกันการดูรายการไฟล์
+Options -Indexes
+
+# ป้องกัน .htaccess ตัวเอง
+<Files ".htaccess">
+    Require all denied
+</Files>
+
+# อนุญาตให้แสดงเฉพาะไฟล์รูปภาพและเอกสาร
+<FilesMatch "\.(jpg|jpeg|png|gif|webp|svg|bmp|ico|pdf|doc|docx|xls|xlsx|ppt|pptx|zip|rar|7z|mp4|mp3|webm|avi|mov|mkv|txt|csv)$">
+    Require all granted
+</FilesMatch>
+
+# บังคับให้ดาวน์โหลดไฟล์เอกสารแทนการแสดงผล
+<FilesMatch "\.(pdf|doc|docx|xls|xlsx|ppt|pptx|zip|rar|7z)$">
+    ForceType application/octet-stream
+    Header set Content-Disposition "attachment"
+</FilesMatch>
+
+# ตั้งค่า Cache สำหรับไฟล์อัปโหลด
+<IfModule mod_expires.c>
+    ExpiresActive On
+    ExpiresByType image/jpeg "access plus 1 year"
+    ExpiresByType image/png "access plus 1 year"
+    ExpiresByType image/gif "access plus 1 year"
+    ExpiresByType image/webp "access plus 1 year"
+    ExpiresByType application/pdf "access plus 1 month"
+</IfModule>
+
+# บีบอัดไฟล์ (เฉพาะไฟล์ข้อความ)
+<IfModule mod_deflate.c>
+    AddOutputFilterByType DEFLATE text/plain text/css text/javascript application/javascript application/x-javascript application/json application/xml application/rss+xml
+</IfModule>

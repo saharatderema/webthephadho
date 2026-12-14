@@ -1,0 +1,22 @@
+# Ignore environment variables (contains DB credentials - NEVER commit/upload)
+.env
+.env.*
+
+# Ignore log files
+logs/*.log
+*.log
+
+# Ignore deploy packages (generated)
+deploy_packages/
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
+.vscode/
+
+# Temp diagnostic scripts
+_db_check_tmp.php
+_*tmp*.php
+
+# Local-only copies
+*.bak

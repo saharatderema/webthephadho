@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>404 - ไม่พบหน้าที่ต้องการ</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: 'Sarabun', sans-serif;
+            min-height: 100vh;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            background: linear-gradient(135deg, #0a2e3a 0%, #0f4c5c 100%);
+            color: white;
+            text-align: center;
+            padding: 20px;
+        }
+        .error-container { max-width: 600px; }
+        .error-code { font-size: 8rem; font-weight: 800; color: #f6c445; line-height: 1; }
+        .error-title { font-size: 2rem; margin: 1rem 0; }
+        .error-text { font-size: 1.1rem; opacity: 0.8; margin-bottom: 2rem; }
+        .btn {
+            display: inline-block;
+            padding: 0.9rem 2.5rem;
+            background: #f6c445;
+            color: #0a2e3a;
+            text-decoration: none;
+            border-radius: 50px;
+            font-weight: 600;
+            transition: 0.3s;
+        }
+        .btn:hover { background: #f8d76a; transform: translateY(-3px); }
+    </style>
+</head>
+<body>
+    <div class="error-container">
+        <div class="error-code">404</div>
+        <h1 class="error-title">ไม่พบหน้าที่ต้องการ</h1>
+        <p class="error-text">ขออภัย ไม่พบหน้าที่คุณกำลังค้นหา<br>กรุณาตรวจสอบ URL หรือกลับไปยังหน้าแรก</p>
+        <a href="main.php" class="btn">กลับไปหน้าแรก</a>
+    </div>
+</body>
+</html>

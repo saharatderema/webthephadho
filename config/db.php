@@ -1,0 +1,110 @@
+<?php
+/**
+ * ไฟล์ตั้งค่าฐานข้อมูล (ปรับปรุง)
+ * สำนักงานสาธารณสุขอำเภอเทพา
+ */
+
+// ตรวจสอบ environment (production/development) - ใช้ค่าจาก config.php
+$isProduction = (defined('ENVIRONMENT') ? ENVIRONMENT : 'production') === 'production';
+
+// ตั้งค่าการแสดง error
+error_reporting(E_ALL);
+ini_set('display_errors', $isProduction ? '0' : '1');
+ini_set('log_errors', '1');
+
+// ตรวจสอบไฟล์ .env
+$envFile = __DIR__ . '/../.env';
+if (!file_exists($envFile)) {
+    http_response_code(500);
+    die('Server configuration error.'); // ไม่เปิดเผยรายละเอียด
+}
+
+// อ่าน .env (แบบ manual รองรับคอมเมนต์ # และ ; รวมถึงวงเล็บในคอมเมนต์)
+$dotenv = [];
+if (file_exists($envFile)) {
+    $envLines = file($envFile, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
+    foreach ($envLines as $envLine) {
+        $envLine = trim($envLine);
+        if (empty($envLine) || substr($envLine, 0, 1) === '#' || substr($envLine, 0, 1) === ';') {
+            continue;
+        }
+        if (strpos($envLine, '=') !== false) {
+            $parts = explode('=', $envLine, 2);
+            $dotenv[trim($parts[0])] = trim($parts[1] ?? '');
+        }
+    }
+}
+if (empty($dotenv)) {
+    http_response_code(500);
+    error_log('Invalid .env format');
+    die('Server configuration error.');
+}
+
+// ตั้งค่าฐานข้อมูล
+define('DB_HOST', $dotenv['DB_HOST'] ?? '');
+define('DB_PORT', $dotenv['DB_PORT'] ?? '3306');
+define('DB_NAME', $dotenv['DB_DATABASE'] ?? '');
+define('DB_USER', $dotenv['DB_USERNAME'] ?? '');
+define('DB_PASS', $dotenv['DB_PASSWORD'] ?? '');
+
+// ตรวจสอบค่าจำเป็น
+if (empty(DB_HOST) || empty(DB_NAME) || empty(DB_USER)) {
+    http_response_code(500);
+    die('Database configuration incomplete.');
+}
+
+// อ่านค่า SSL จาก .env (ถ้ามี)
+define('DB_SSL_ENABLED', filter_var($dotenv['DB_SSL_ENABLED'] ?? 'false', FILTER_VALIDATE_BOOLEAN));
+define('DB_SSL_CA', $dotenv['DB_SSL_CA'] ?? '');
+
+class Database
+{
+    private static $instance = null;
+    private $connection;
+
+    private function __construct()
+    {
+        $dsn = sprintf(
+            'mysql:host=%s;port=%s;dbname=%s;charset=utf8mb4',
+            DB_HOST,
+            DB_PORT,
+            DB_NAME
+        );
+
+        $options = [
+            PDO::ATTR_ERRMODE            => PDO::ERRMODE_EXCEPTION,
+            PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+            PDO::ATTR_EMULATE_PREPARES   => false,
+        ];
+
+        // เพิ่ม SSL option ถ้าเปิดใช้งานและระบุ CA
+        if (DB_SSL_ENABLED && DB_SSL_CA && file_exists(DB_SSL_CA)) {
+            $options[PDO::MYSQL_ATTR_SSL_CA] = DB_SSL_CA;
+        }
+
+        try {
+            $this->connection = new PDO($dsn, DB_USER, DB_PASS, $options);
+        } catch (PDOException $e) {
+            error_log('Database connection error: ' . $e->getCode());
+            http_response_code(500);
+            die('Database connection failed. Please try again later.');
+        }
+    }
+
+    // ป้องกันการ clone
+    private function __clone() {}
+    public function __wakeup() {}
+
+    public static function getInstance()
+    {
+        if (!self::$instance) {
+            self::$instance = new Database();
+        }
+        return self::$instance->connection;
+    }
+}
+
+function getDBConnection()
+{
+    return Database::getInstance();
+}

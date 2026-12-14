@@ -65,7 +65,7 @@ function ssoFail(string $message): void
     }
     $_SESSION['flash_error'] = $message;
     $_SESSION['flash_error_at'] = time();
-    unset($_SESSION['login_error'], $_SESSION['sso_state']);
+    unset($_SESSION['login_error'], $_SESSION['sso_state'], $_SESSION['sso_state_at']);
     // ข้อผิดพลาดจากการยืนยันตัวตน: ส่งกลับหน้าเว็บหลักเสมอ (ไม่วนกลับฟอร์ม/EDS)
     header('Location: main.php');
     exit;
@@ -74,13 +74,20 @@ function ssoFail(string $message): void
 $code  = (string)($_GET['code'] ?? '');
 $state = (string)($_GET['state'] ?? '');
 
-// --- 1) รูปแบบ + state ใน Session ต้องตรงกัน (hash_equals) ---
+// --- 1) รูปแบบ code/state ต้องถูกต้อง และ (ถ้า Session มี sso_state) ต้องตรงกัน ---
+// หมายเหตุ: จาก error log จริง เคสหลักที่พังคือ sso_state ใน Session ไม่ตรง/หาย
+// (ผู้ใช้เปิด login ซ้ำ/รีเฟรชระหว่างอยู่ EDS ทำให้ state ถูกสร้างใหม่ทับ) ทั้งที่รหัสครั้งเดียว
+// ในฐานกลางยังถูกต้องและยังไม่หมดอายุ จึงไม่ปฏิเสธทันทีที่จุดนี้:
+// ใช้ code+state_hash ที่ผูกไว้ใน sso_handoff_codes เป็นตัวตัดสินหลักด้านล่าง
+// (หมดอายุ 120 วิ + ใช้ครั้งเดียวแบบ atomic + อ่าน m_web ซ้ำ) ส่วน Session state
+// ที่ไม่ตรงจะถูกบันทึก log ไว้เพื่อวิเคราะห์เท่านั้น ไม่บล็อกผู้ใช้ที่ยืนยันตัวตนผ่าน EDS แล้ว
 if (!preg_match('/^[a-f0-9]{64}$/', $code)
-    || !preg_match('/^[A-Za-z0-9_-]{16,128}$/', $state)
-    || empty($_SESSION['sso_state'])
-    || !hash_equals((string)$_SESSION['sso_state'], $state)) {
-    error_log('[SSO] callback rejected: bad code/state format or session mismatch');
+    || !preg_match('/^[A-Za-z0-9_-]{16,128}$/', $state)) {
+    error_log('[SSO] callback rejected: bad code/state format');
     ssoFail('คำขอเข้าสู่ระบบไม่ถูกต้องหรือหมดอายุ กรุณาเข้าสู่ระบบใหม่');
+}
+if (!empty($_SESSION['sso_state']) && !hash_equals((string)$_SESSION['sso_state'], $state)) {
+    error_log('[SSO] callback note: session sso_state mismatch (relying on DB-bound code/state hash)');
 }
 
 // --- โหมดฐานกลางต้องเปิดอยู่ (ตัวรับนี้อ่าน/เขียนตาราง handoff และ users กลาง) ---
@@ -164,7 +171,7 @@ foreach ([
     'person_id', 'person_idcard', 'person_mobile', 'person_name',
     'logged_in', 'last_activity', 'login_time', 'login_success', 'visitor', 'visitor_message',
     'force_2fa_setup', 'show_2fa_prompt', 'pending_2fa_secret',
-    'pending_2fa', 'pending_2fa_at', 'awaiting_2fa', 'flash_success', 'flash_error', 'flash_error_at', 'login_error', 'sso_state',
+    'pending_2fa', 'pending_2fa_at', 'awaiting_2fa', 'flash_success', 'flash_error', 'flash_error_at', 'login_error', 'sso_state', 'sso_state_at',
 ] as $k) {
     unset($_SESSION[$k]);
 }

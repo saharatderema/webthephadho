@@ -125,8 +125,15 @@ function ssoRedirectToEds(string $return_to): bool
     if ($return_to !== '') {
         $_SESSION['return_to'] = $return_to;
     }
-    $state = bin2hex(random_bytes(32));
-    $_SESSION['sso_state'] = $state;
+    // ใช้ state เดิมในช่วงสั้น ๆ (5 นาที) แทนการสร้างใหม่ทุกครั้งที่เปิด login.php
+    // กันเคสผู้ใช้เปิด/รีเฟรชหน้า login ระหว่างอยู่ EDS แล้ว state เดิมถูกทับจน callback ไม่ตรง
+    $state = (string)($_SESSION['sso_state'] ?? '');
+    $stateAt = (int)($_SESSION['sso_state_at'] ?? 0);
+    if (!preg_match('/^[a-f0-9]{64}$/', $state) || $stateAt === 0 || (time() - $stateAt) > 300) {
+        $state = bin2hex(random_bytes(32));
+        $_SESSION['sso_state'] = $state;
+        $_SESSION['sso_state_at'] = time();
+    }
     $sep = (strpos((string)CENTRAL_AUTH_URL, '?') === false) ? '?' : '&';
     header('Location: ' . (string)CENTRAL_AUTH_URL . $sep
         . 'sso_return=' . urlencode($ssoReturn) . '&sso_state=' . urlencode($state));
@@ -142,7 +149,7 @@ function clearAuthSession(): void
         'person_id','person_idcard','person_mobile','person_name',
         'logged_in','last_activity','login_time','login_success','visitor','visitor_message',
         'force_2fa_setup','show_2fa_prompt','pending_2fa_secret',
-        'pending_2fa','pending_2fa_at','awaiting_2fa','return_to','flash_success','flash_error','flash_error_at','login_error','sso_state',
+        'pending_2fa','pending_2fa_at','awaiting_2fa','return_to','flash_success','flash_error','flash_error_at','login_error','sso_state','sso_state_at',
     ];
     foreach ($keys as $k) unset($_SESSION[$k]);
 }
@@ -622,7 +629,7 @@ function handleCitizenLogin(PDO $pdo, string $return_to): string
    ============================================================ */
 function failPending(string $message): void
 {
-    unset($_SESSION['awaiting_2fa'], $_SESSION['pending_2fa'], $_SESSION['pending_2fa_at'], $_SESSION['return_to'], $_SESSION['sso_state']);
+    unset($_SESSION['awaiting_2fa'], $_SESSION['pending_2fa'], $_SESSION['pending_2fa_at'], $_SESSION['return_to'], $_SESSION['sso_state'], $_SESSION['sso_state_at']);
     setAuthFlashError($message);
     // ข้อผิดพลาดระหว่างยืนยันตัวตน: ส่งกลับหน้าเว็บหลัก (ผู้ใช้ไม่ต้องวนที่ฟอร์ม)
     header('Location: main.php');
@@ -819,7 +826,7 @@ $return_to  = (is_string($return_raw) && isSafeReturnUrl($return_raw)) ? $return
 if (!empty($_SESSION['awaiting_2fa'])
     && (time() - (int)($_SESSION['pending_2fa_at'] ?? 0)) > PENDING_2FA_TTL
     && $_SERVER['REQUEST_METHOD'] !== 'POST') {
-    unset($_SESSION['awaiting_2fa'], $_SESSION['pending_2fa'], $_SESSION['pending_2fa_at'], $_SESSION['return_to'], $_SESSION['sso_state']);
+    unset($_SESSION['awaiting_2fa'], $_SESSION['pending_2fa'], $_SESSION['pending_2fa_at'], $_SESSION['return_to'], $_SESSION['sso_state'], $_SESSION['sso_state_at']);
     setAuthFlashError('หมดเวลายืนยัน 2FA กรุณาเข้าสู่ระบบใหม่');
     header('Location: main.php');
     exit;

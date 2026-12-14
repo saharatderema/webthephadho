@@ -96,6 +96,13 @@ if (empty($_SESSION['csrf_token'])) {
     rotateCsrf();
 }
 
+/* บัญชีจากฐานกลาง: ห้ามใช้หน้าตั้งค่า 2FA ของเว็บนี้ (secret เป็นของฐานกลาง) — ส่งไปตั้งค่าที่ระบบกลาง */
+if (!empty($_SESSION['central_auth'])) {
+    $_SESSION['flash_error'] = 'บัญชีนี้ใช้การยืนยันตัวตนจากระบบกลาง กรุณาตั้งค่า/รีเซ็ต 2FA ที่ eds.thephadho.com';
+    header('Location: login.php');
+    exit;
+}
+
 /* ล็อกอินสมบูรณ์แล้ว  หรือ  กำลังตั้งค่า 2FA ครั้งแรกหลังผ่านรหัสผ่าน (login.php ตั้ง logged_in = false + force_2fa_setup) */
 $is_forced_setup = (($_SESSION['logged_in'] ?? false) !== true) && !empty($_SESSION['force_2fa_setup']);
 if (($_SESSION['logged_in'] ?? false) !== true && !$is_forced_setup) {

@@ -104,7 +104,7 @@ function clearAuthSession(): void
 {
     $keys = [
         'user_id','user_name','user_email','user_role','user_type','user_hospcode','hospcode',
-        'm_web','m_doc','m_eoc','m_eve','m_rep','m_set','m_par','m_tcis',
+    'm_web','m_doc','m_eoc','m_eve','m_rep','m_set','m_par','m_tcis','central_auth','central_user_id','auth_source',
         'person_id','person_idcard','person_mobile','person_name',
         'logged_in','last_activity','login_time','login_success','visitor','visitor_message',
         'force_2fa_setup','show_2fa_prompt','pending_2fa_secret',
@@ -230,7 +230,78 @@ function logLoginAttempt($user_id, string $status, string $ip): void
     }
 }
 
-/** นับความล้มเหลว (รหัสผ่านหรือ 2FA ผิด) และล็อกบัญชีเมื่อครบ 5 ครั้ง — ใช้ทั้ง users และ person */
+/**
+ * โหมดฐานกลาง (แบบที่ 1): อ่านผู้ใช้จาก thephad_eds.users โดยตรง
+ * - แปลง status_active ('yes'/'no') และสิทธิ์ m_* (ข้อความ) ให้ตรงรูปแบบ Session เดิม
+ * - ใช้ secret จากคอลัมน์กลาง twofa_secret (เปิดเมื่อ twofa_enabled=1 และมี secret)
+ * - เปิดสิทธิ์เว็บเฉพาะเมื่อ m_web = 1 เท่านั้น (ตรวจหลังรหัสผ่านถูกแล้ว)
+ * คืนค่า null เมื่อปิดโหมดนี้/เชื่อมต่อไม่ได้/ไม่พบผู้ใช้ (ผู้เรียกต้อง fallback ไปตารางเดิมอย่างปลอดภัย)
+ */
+function fetchCentralStaffUser(PDO $pdo, string $email): ?array
+{
+    if (!function_exists('useCentralAuth') || !useCentralAuth()) {
+        return null;
+    }
+    $authPdo = getCentralAuthConnection();
+    if ($authPdo === null) {
+        return null;
+    }
+    $table = defined('AUTH_DB_TABLE') ? (string)AUTH_DB_TABLE : 'users';
+    if (!preg_match('/^[A-Za-z0-9_]+$/', $table)) {
+        return null;
+    }
+    try {
+        $stmt = $authPdo->prepare(
+            "SELECT id, name, email, password, hospcode,
+                    twofa_secret, twofa_enabled,
+                    status_user, status_active, is_active,
+                    m_doc, m_eoc, m_eve, m_rep, m_set, m_par, m_tcis, m_web, m_smi,
+                    failed_logins, locked_until
+             FROM `{$table}`
+             WHERE email = :email AND status_user IN ('admin','user','staff')
+             LIMIT 1"
+        );
+        $stmt->execute(['email' => $email]);
+        $u = $stmt->fetch(PDO::FETCH_ASSOC);
+        if (!$u) {
+            return null;
+        }
+        // แปลงให้ตรงรูปแบบที่ handleStaffLogin/startSecondFactor คาดหวัง
+        $intPerm = static function ($v): int { return (int)trim((string)($v ?? '0')); };
+        $perms = [];
+        foreach (['m_web','m_doc','m_eoc','m_eve','m_rep','m_set','m_par','m_tcis'] as $p) {
+            $perms[$p] = $intPerm($u[$p] ?? 0);
+        }
+        // 2FA กลาง: ถือว่ามี secret เมื่อเปิดใช้งานและมีค่า secret จริง
+        $centralSecret = trim((string)($u['twofa_secret'] ?? ''));
+        $hasCentral2fa = ((int)($u['twofa_enabled'] ?? 0) === 1) && $centralSecret !== '';
+
+        return [
+            'id' => $u['id'],
+            'name' => (string)($u['name'] ?? ''),
+            'email' => (string)($u['email'] ?? $email),
+            'password' => (string)($u['password'] ?? ''),
+            'hospcode' => (string)($u['hospcode'] ?? ''),
+            'google_auth_secret' => $hasCentral2fa ? $centralSecret : '',
+            'status_user' => (string)($u['status_user'] ?? 'staff'),
+            // status_active ฝั่งกลางเป็น enum 'yes'/'no' -> แปลงเป็น 1/0 ให้โค้ดเดิมใช้ต่อได้
+            'status_active' => (strtolower(trim((string)($u['status_active'] ?? 'no'))) === 'yes') ? 1 : 0,
+            'is_active' => (int)($u['is_active'] ?? 0),
+            'failed_login' => (int)($u['failed_logins'] ?? 0),
+            'locked_until' => $u['locked_until'] ?? null,
+            'central_auth' => true,
+            'central_m_web' => $perms['m_web'],
+            'perms' => $perms,
+        ];
+    } catch (PDOException $ex) {
+        error_log('Central staff lookup failed: ' . $ex->getCode());
+        return null;
+    }
+}
+
+/** นับความล้มเหลว (รหัสผ่านหรือ 2FA ผิด) และล็อกบัญชีเมื่อครบ 5 ครั้ง — ใช้ทั้ง users และ person
+ *  หมายเหตุ: โหมดฐานกลางจะไม่เรียกฟังก์ชันนี้กับตารางกลาง (อ่านอย่างเดียวในช่วงแรก)
+ *  การล็อกบัญชีกลางให้เป็นหน้าที่ของระบบกลางเอง การนับฝั่งเว็บนี้ใช้เฉพาะ session เท่านั้น */
 function registerAccountFailure(PDO $pdo, string $table, $id): void
 {
     if (!in_array($table, ['users', 'person'], true)) return;
@@ -306,17 +377,32 @@ function handleStaffLogin(PDO $pdo, string $return_to): string
         return 'กรุณากรอกรหัสผ่าน';
     }
 
-    $stmt = $pdo->prepare("
-        SELECT id, name, email, password, hospcode, google_auth_secret,
-               status_user, status_active, is_active,
-               m_web, m_doc, m_eoc, m_eve, m_rep, m_set, m_par, m_tcis,
-               failed_login, locked_until
-        FROM users
-        WHERE email = :email AND status_user IN ('admin','user','staff')
-        LIMIT 1
-    ");
-    $stmt->execute(['email' => $email]);
-    $user = $stmt->fetch(PDO::FETCH_ASSOC);
+    // โหมดฐานกลาง (แบบที่ 1): อ่านผู้ใช้จาก thephad_eds.users โดยตรงเมื่อเปิดสวิตช์
+    // ถ้าเปิดโหมดนี้แล้ว "ต้อง" ใช้ฐานกลางเท่านั้น ไม่ fallback ไปตาราง users เดิม (กันบัญชีซ้ำสองแหล่ง)
+    $centralMode = function_exists('useCentralAuth') && useCentralAuth();
+    $centralUser = null;
+    if ($centralMode) {
+        $centralUser = fetchCentralStaffUser($pdo, $email);
+        if (!$centralUser) {
+            password_hash($password, PASSWORD_DEFAULT); // timing ให้ใกล้เคียงกรณีพบบัญชี (เหมือนเคสปกติ)
+            registerFailure();
+            logLoginAttempt(0, 'failed', $ip);
+            return $generic;
+        }
+        $user = $centralUser;
+    } else {
+        $stmt = $pdo->prepare("
+            SELECT id, name, email, password, hospcode, google_auth_secret,
+                   status_user, status_active, is_active,
+                   m_web, m_doc, m_eoc, m_eve, m_rep, m_set, m_par, m_tcis,
+                   failed_login, locked_until
+            FROM users
+            WHERE email = :email AND status_user IN ('admin','user','staff')
+            LIMIT 1
+        ");
+        $stmt->execute(['email' => $email]);
+        $user = $stmt->fetch(PDO::FETCH_ASSOC);
+    }
 
     if (!$user) {
         password_hash($password, PASSWORD_DEFAULT);   // ใช้เวลาใกล้เคียงกรณีพบอีเมล ลดการเดาว่ามีอีเมลนี้หรือไม่
@@ -325,18 +411,22 @@ function handleStaffLogin(PDO $pdo, string $return_to): string
         return $generic;
     }
 
-    /* ล็อกอยู่? (ล็อกหมดอายุแล้วให้เริ่มนับใหม่) */
+    /* ล็อกอยู่? (ล็อกหมดอายุแล้วให้เริ่มนับใหม่) — โหมดฐานกลางอ่านอย่างเดียว ไม่เขียนทับฐานกลาง */
     if (!empty($user['locked_until'])) {
         $until = strtotime($user['locked_until']);
         if ($until !== false && $until > time()) {
             return 'บัญชีนี้ถูกล็อกชั่วคราว กรุณารออีก ' . (int)ceil(($until - time()) / 60) . ' นาที';
         }
-        resetAccountFailures($pdo, 'users', $user['id']);
+        if (!$centralMode) {
+            resetAccountFailures($pdo, 'users', $user['id']);
+        }
     }
 
     if (!password_verify($password, (string)$user['password'])) {
         registerFailure();
-        registerAccountFailure($pdo, 'users', $user['id']);
+        if (!$centralMode) {
+            registerAccountFailure($pdo, 'users', $user['id']);
+        }
         logLoginAttempt($user['id'], 'failed', $ip);
         return $generic;
     }
@@ -349,7 +439,15 @@ function handleStaffLogin(PDO $pdo, string $return_to): string
         return 'บัญชีนี้ถูกระงับการใช้งาน กรุณาติดต่อผู้ดูแลระบบ';
     }
 
-    if (password_needs_rehash((string)$user['password'], PASSWORD_DEFAULT)) {
+    // โหมดฐานกลาง: ตรวจสิทธิ์เข้าเว็บ (m_web จากตารางกลาง) หลังรหัสผ่านถูกเท่านั้น ไม่เปิดเผยสถานะก่อนยืนยันรหัสผ่าน
+    if ($centralMode) {
+        $centralPerms = $centralUser['perms'] ?? [];
+        if ((int)($centralPerms['m_web'] ?? 0) !== 1) {
+            return 'บัญชีนี้ไม่มีสิทธิ์เข้าใช้งานเว็บไซต์นี้';
+        }
+    }
+
+    if (!$centralMode && password_needs_rehash((string)$user['password'], PASSWORD_DEFAULT)) {
         try {
             $pdo->prepare("UPDATE users SET password = :p WHERE id = :id")
                 ->execute(['p' => password_hash($password, PASSWORD_DEFAULT), 'id' => $user['id']]);
@@ -360,31 +458,37 @@ function handleStaffLogin(PDO $pdo, string $return_to): string
 
     $perms = [];
     foreach (['m_web','m_doc','m_eoc','m_eve','m_rep','m_set','m_par','m_tcis'] as $p) {
-        $perms[$p] = $user[$p] ?? 0;
+        $perms[$p] = $centralMode ? (int)($centralUser['perms'][$p] ?? 0) : ($user[$p] ?? 0);
     }
     $hasSecret = !empty($user['google_auth_secret']);
 
-    if (!$hasSecret) {
+    if (!$hasSecret && !$centralMode) {
         resetAccountFailures($pdo, 'users', $user['id']);   // ยังไม่มีรหัส 2FA ให้เดา จึงรีเซ็ตได้
     }
 
     startSecondFactor([
         'session' => array_merge([
-            'user_id'       => $user['id'],
-            'user_name'     => $user['name'],
-            'user_email'    => $user['email'],
-            'user_role'     => $user['status_user'],
-            'user_type'     => 'staff',
-            'user_hospcode' => $user['hospcode'] ?? '',
-            'hospcode'      => $user['hospcode'] ?? '',
+            'user_id'         => $user['id'],
+            'user_name'       => $user['name'],
+            'user_email'      => $user['email'],
+            'user_role'       => $user['status_user'],
+            'user_type'       => 'staff',
+            'auth_source'     => $centralMode ? 'central' : 'local',
+            'central_auth'    => $centralMode ? true : false,
+            'central_user_id' => $centralMode ? $user['id'] : null,
+            'user_hospcode'   => $user['hospcode'] ?? '',
+            'hospcode'        => $user['hospcode'] ?? '',
         ], $perms),
         'pending' => array_merge([
-            'entity_type'   => 'staff',
-            'user_id'       => $user['id'],
-            'user_name'     => $user['name'],
-            'user_email'    => $user['email'],
-            'user_role'     => $user['status_user'],
-            'user_hospcode' => $user['hospcode'] ?? '',
+            'entity_type'     => 'staff',
+            'user_id'         => $user['id'],
+            'user_name'       => $user['name'],
+            'user_email'      => $user['email'],
+            'user_role'       => $user['status_user'],
+            'auth_source'     => $centralMode ? 'central' : 'local',
+            'central_auth'    => $centralMode ? true : false,
+            'central_user_id' => $centralMode ? $user['id'] : null,
+            'user_hospcode'   => $user['hospcode'] ?? '',
         ], $perms),
     ], $hasSecret, $return_to, $ip, $user['id']);
 
@@ -490,7 +594,10 @@ function finalizeLogin(PDO $pdo, array $pending): string
     clearAuthSession();
     rotateCsrf();
 
-    resetAccountFailures($pdo, $entity === 'staff' ? 'users' : 'person', $pending[$entity === 'staff' ? 'user_id' : 'person_id']);
+    // โหมดฐานกลาง: ไม่รีเซ็ต failed/locked ในฐานเว็บนี้ (บัญชีอยู่ฐานกลาง) — การล็อกใช้ของระบบกลางเป็นหลัก
+    if (empty($pending['central_auth'])) {
+        resetAccountFailures($pdo, $entity === 'staff' ? 'users' : 'person', $pending[$entity === 'staff' ? 'user_id' : 'person_id']);
+    }
 
     $_SESSION['logged_in']      = true;
     $_SESSION['last_activity']  = time();
@@ -503,6 +610,9 @@ function finalizeLogin(PDO $pdo, array $pending): string
         $_SESSION['user_email']    = $pending['user_email'];
         $_SESSION['user_role']     = $pending['user_role'];
         $_SESSION['user_type']     = 'staff';
+        $_SESSION['auth_source']     = $pending['auth_source'] ?? 'local';
+        $_SESSION['central_auth']    = !empty($pending['central_auth']);
+        $_SESSION['central_user_id'] = $pending['central_user_id'] ?? null;
         $_SESSION['user_hospcode'] = $pending['user_hospcode'] ?? '';
         $_SESSION['hospcode']      = $pending['user_hospcode'] ?? '';
         foreach (['m_web','m_doc','m_eoc','m_eve','m_rep','m_set','m_par','m_tcis'] as $p) {
@@ -554,9 +664,49 @@ function handleVerify2FA(PDO $pdo): string
     $table   = ($entity === 'staff') ? 'users' : 'person';     // whitelist เท่านั้น
     $idValue = ($entity === 'staff') ? ($pending['user_id'] ?? null) : ($pending['person_id'] ?? null);
     $ip      = $_SERVER['REMOTE_ADDR'] ?? '';
+    $isCentral = !empty($pending['central_auth']) && $entity === 'staff';
 
     if (empty($idValue)) {
         failPending('ไม่พบข้อมูลบัญชีสำหรับยืนยัน 2FA');
+    }
+
+    if ($isCentral) {
+        // โหมดฐานกลาง: อ่าน secret จาก thephad_eds.users (twofa_secret) แบบอ่านอย่างเดียว
+        $authPdo = function_exists('getCentralAuthConnection') ? getCentralAuthConnection() : null;
+        if ($authPdo === null) {
+            failPending('เชื่อมต่อระบบยืนยันตัวตนกลางไม่ได้ กรุณาลองใหม่ภายหลัง');
+        }
+        $ctable = defined('AUTH_DB_TABLE') ? (string)AUTH_DB_TABLE : 'users';
+        if (!preg_match('/^[A-Za-z0-9_]+$/', $ctable)) {
+            failPending('ตั้งค่าระบบยืนยันตัวตนกลางไม่ถูกต้อง');
+        }
+        try {
+            $stmt = $authPdo->prepare("SELECT twofa_secret, twofa_enabled, locked_until FROM `{$ctable}` WHERE id = :id LIMIT 1");
+            $stmt->execute(['id' => $idValue]);
+            $crow = $stmt->fetch(PDO::FETCH_ASSOC);
+        } catch (PDOException $ex) {
+            error_log('Central 2FA lookup failed: ' . $ex->getCode());
+            failPending('เชื่อมต่อระบบยืนยันตัวตนกลางไม่ได้ กรุณาลองใหม่ภายหลัง');
+        }
+        $centralSecret = trim((string)($crow['twofa_secret'] ?? ''));
+        if (!$crow || $centralSecret === '' || (int)($crow['twofa_enabled'] ?? 0) !== 1) {
+            failPending('ไม่พบการตั้งค่า 2FA ของบัญชีนี้ในระบบกลาง กรุณาตั้งค่า 2FA ที่ระบบกลางก่อน');
+        }
+        if (!empty($crow['locked_until']) && strtotime((string)$crow['locked_until']) > time()) {
+            failPending('บัญชีนี้ถูกล็อกชั่วคราว กรุณาลองใหม่ภายหลัง');
+        }
+        // ฐานกลางไม่มี totp_last_counter: ตรวจด้วยหน้าต่างเวลา ±1 และไม่เขียน counter กลับ
+        $matched = verifyTOTPCounter($centralSecret, $code, 1, 30, null);
+        if ($matched === null) {
+            registerFailure();
+            logLoginAttempt($idValue, 'failed_2fa', $ip);
+            if ((int)$_SESSION['login_attempts'] >= LOGIN_MAX_ATTEMPTS) {
+                failPending('พยายามยืนยัน 2FA ผิดหลายครั้ง กรุณาเข้าสู่ระบบใหม่ภายหลัง');
+            }
+            return 'รหัส 2FA ไม่ถูกต้อง กรุณารอรหัสใหม่แล้วลองอีกครั้ง';
+        }
+        logLoginAttempt($idValue, 'success', $ip);
+        return '__OK__' . finalizeLogin($pdo, $pending);
     }
 
     $hasCounter = columnExists($pdo, $table, 'totp_last_counter');
@@ -668,8 +818,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     } elseif ($action === 'reset_2fa') {             // ปุ่ม Reset (พื้นแดง) บนจอยืนยัน 2FA: ขอ QR ชุดใหม่
         // เงื่อนไข: ต้องอยู่ในขั้นรอกรหัส 2FA (awaiting_2fa) เท่านั้น และผ่านการกรอก user/pass มาแล้วใน session นี้
-        $pending = $_SESSION['pending_2fa'] ?? null;
+$pending = $_SESSION['pending_2fa'] ?? null;
         if (!empty($_SESSION['awaiting_2fa']) && is_array($pending)) {
+            // บัญชีจากฐานกลาง: ห้าม Reset secret ในเว็บนี้/ฐานกลาง — ให้ตั้งค่าที่ระบบกลางแทน (กันเขียนทับผิดฐาน)
+            if (!empty($pending['central_auth'])) {
+                $_SESSION['login_error'] = 'บัญชีนี้ใช้การยืนยันตัวตนจากระบบกลาง กรุณารีเซ็ต 2FA ที่ eds.thephadho.com';
+                header('Location: login.php');
+                exit;
+            }
             $entity = ($pending['entity_type'] ?? 'citizen') === 'staff' ? 'users' : 'person';
             $idVal  = $entity === 'users' ? ($pending['user_id'] ?? null) : ($pending['person_id'] ?? null);
             if ($idVal) {

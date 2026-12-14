@@ -53,6 +53,19 @@ if (empty(DB_HOST) || empty(DB_NAME) || empty(DB_USER)) {
     die('Database configuration incomplete.');
 }
 
+// ============================================================
+// การยืนยันตัวตนจากฐานกลาง (thephad_eds) — แบบที่ 1: สะพานบางในเว็บนี้
+// ค่าเริ่มต้นปิด (fallback ไปตาราง users เดิม) เปิดด้วย USE_CENTRAL_AUTH=true ใน .env
+// ถ้าไม่กำหนด AUTH_DB_* จะใช้ค่าการเชื่อมต่อเดิมและเปลี่ยนเฉพาะชื่อฐานข้อมูล
+// ============================================================
+define('USE_CENTRAL_AUTH', filter_var($dotenv['USE_CENTRAL_AUTH'] ?? 'false', FILTER_VALIDATE_BOOLEAN));
+define('AUTH_DB_HOST', $dotenv['AUTH_DB_HOST'] ?? DB_HOST);
+define('AUTH_DB_PORT', $dotenv['AUTH_DB_PORT'] ?? DB_PORT);
+define('AUTH_DB_NAME', $dotenv['AUTH_DB_DATABASE'] ?? 'thephad_eds');
+define('AUTH_DB_USER', $dotenv['AUTH_DB_USERNAME'] ?? DB_USER);
+define('AUTH_DB_PASS', $dotenv['AUTH_DB_PASSWORD'] ?? DB_PASS);
+define('AUTH_DB_TABLE', $dotenv['AUTH_DB_TABLE'] ?? 'users');
+
 // อ่านค่า SSL จาก .env (ถ้ามี)
 define('DB_SSL_ENABLED', filter_var($dotenv['DB_SSL_ENABLED'] ?? 'false', FILTER_VALIDATE_BOOLEAN));
 define('DB_SSL_CA', $dotenv['DB_SSL_CA'] ?? '');
@@ -107,4 +120,49 @@ class Database
 function getDBConnection()
 {
     return Database::getInstance();
+}
+
+/**
+ * ตัวเชื่อมต่อฐานข้อมูลกลาง (อ่านอย่างเดียวในช่วงแรก)
+ * ใช้ host/port/user/pass เดียวกับฐานเว็บได้ถ้า AUTH_DB_* ไม่ได้แยกไว้ใน .env
+ * คืนค่า PDO หรือ null ถ้าเชื่อมต่อไม่ได้ (ผู้เรียกต้อง fallback อย่างปลอดภัย)
+ */
+function getCentralAuthConnection()
+{
+    static $conn = null;
+    static $tried = false;
+    if ($tried) {
+        return $conn;
+    }
+    $tried = true;
+    if (!defined('USE_CENTRAL_AUTH') || !USE_CENTRAL_AUTH) {
+        return null;
+    }
+    // ชื่อฐาน/ตารางต้องเป็นตัวระบุปลอดภัยเท่านั้น (ป้องกัน injection ผ่าน .env ที่แก้ผิด)
+    if (!preg_match('/^[A-Za-z0-9_]+$/', (string)AUTH_DB_NAME) || !preg_match('/^[A-Za-z0-9_]+$/', (string)AUTH_DB_TABLE)) {
+        error_log('Central auth config invalid: bad database/table name');
+        return null;
+    }
+    try {
+        $dsn = sprintf('mysql:host=%s;port=%s;dbname=%s;charset=utf8mb4', AUTH_DB_HOST, AUTH_DB_PORT, AUTH_DB_NAME);
+        $options = [
+            PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+            PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+            PDO::ATTR_EMULATE_PREPARES => false,
+        ];
+        if (defined('DB_SSL_ENABLED') && DB_SSL_ENABLED && defined('DB_SSL_CA') && DB_SSL_CA && file_exists(DB_SSL_CA)) {
+            $options[PDO::MYSQL_ATTR_SSL_CA] = DB_SSL_CA;
+        }
+        $conn = new PDO($dsn, AUTH_DB_USER, AUTH_DB_PASS, $options);
+    } catch (PDOException $e) {
+        error_log('Central auth connection failed: ' . $e->getCode());
+        $conn = null;
+    }
+    return $conn;
+}
+
+/** เปิดใช้โหมดฐานกลางหรือไม่ (สวิตช์ USE_CENTRAL_AUTH และเชื่อมต่อสำเร็จ) */
+function useCentralAuth()
+{
+    return defined('USE_CENTRAL_AUTH') && USE_CENTRAL_AUTH && getCentralAuthConnection() !== null;
 }

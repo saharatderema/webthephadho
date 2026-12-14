@@ -26,36 +26,10 @@ if (isset($_SESSION['logged_in']) && $_SESSION['logged_in'] === true) {
     }
 } else {
     // ผู้มาเยือน (ไม่ล็อกอิน)
-    // ตรวจสอบการเข้าสู่ระบบสำหรับประชาชน
-    if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['login_public'])) {
-        $idcard = trim($_POST['idcard'] ?? '');
-        $mobile = trim($_POST['mobile'] ?? '');
-        $idcard = preg_replace('/[^0-9]/', '', $idcard);
-        $mobile = preg_replace('/[^0-9]/', '', $mobile);
-        if (!empty($idcard) && !empty($mobile)) {
-            // ค้นหาผู้ใช้ในตาราง person
-            $stmt = $pdo->prepare("SELECT * FROM person WHERE REPLACE(REPLACE(idcard, ' ', ''), '-', '') = ? AND REPLACE(REPLACE(mobile, ' ', ''), '-', '') = ? AND status = 'active' AND m_web = 1");
-            $stmt->execute([$idcard, $mobile]);
-            $person = $stmt->fetch(PDO::FETCH_ASSOC);
-            if ($person) {
-                // ตั้งค่าการเข้าสู่ระบบ
-                $_SESSION['logged_in'] = true;
-                $_SESSION['user_role'] = 'public';
-                $_SESSION['user_name'] = $person['fullname'] ?? $person['name'] ?? 'ประชาชน';
-                $_SESSION['m_web'] = $person['m_web'] ?? 1;
-                $_SESSION['id'] = $person['id'];
-                $_SESSION['mobile'] = $person['mobile'];
-                $_SESSION['hospcode'] = $person['hospcode'];
-                $_SESSION['status'] = $person['status'];
-                // เปลี่ยน URL กลับไปยังหน้าเดิม
-                header('Location: ' . $_SERVER['PHP_SELF']);
-                exit;
-            } else {
-                $_SESSION['login_success'] = false;
-                $_SESSION['login_error'] = 'ข้อมูลไม่ถูกต้อง กรุณาตรวจสอบเลขบัตรประชาชนและเบอร์โทรศัพท์';
-            }
-        }
-    }
+    // หมายเหตุ: หน้าเอกสารนี้ไม่ทำหน้าที่เข้าสู่ระบบเองอีกต่อไป
+    // (เดิมมีการตั้ง logged_in = true ทันทีโดยข้าม 2FA) — ผู้ใช้ต้อง
+    // เข้าสู่ระบบผ่านหน้าเข้าสู่ระบบหลัก /login.php เท่านั้น ซึ่งจะ
+    // ตรวจรหัสผ่านและยืนยันรหัส 2FA ก่อนจึงถือว่าล็อกอินสมบูรณ์
     $_SESSION['visitor'] = true;
 }
 

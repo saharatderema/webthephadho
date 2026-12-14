@@ -32,11 +32,6 @@ if (session_status() === PHP_SESSION_NONE) {
     session_start();
 }
 
-/* URL ของไลบรารีสร้าง QR
-   แนะนำ: ดาวน์โหลดไฟล์ qrcode.min.js มาไว้ในเซิร์ฟเวอร์เอง แล้วเปลี่ยนเป็น 'assets/js/qrcode.min.js'
-   (ปลอดภัยกว่าและไม่พึ่ง CDN) */
-$QR_LIB_URL = 'https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js';
-
 $csp_nonce = base64_encode(random_bytes(16));
 
 if (!headers_sent()) {
@@ -62,6 +57,11 @@ if (!headers_sent()) {
 require_once __DIR__ . '/config/config.php';
 require_once __DIR__ . '/config/db.php';
 require_once __DIR__ . '/otp_auth.php';
+
+/* ไลบรารีสร้าง QR เก็บไว้ในเซิร์ฟเวอร์เอง (assets/js/qrcode.min.js)
+   ต้องกำหนดหลังโหลด config เพราะต้องใช้ค่า BASE_PATH ที่ถูกต้อง
+   (กรณีเว็บไม่ได้อยู่ที่ domain root) และไม่โหลดจาก CDN ภายนอก */
+$QR_LIB_URL = (defined('BASE_PATH') ? BASE_PATH : '') . '/assets/js/qrcode.min.js';
 
 $pdo = getDBConnection();
 
@@ -346,8 +346,8 @@ $state = $has_2fa ? 'enabled' : ($success !== '' ? 'disabled' : 'setup');
 
         .panel { background:var(--surface); border:1px solid var(--line); border-radius:16px; padding:1.25rem; text-align:center; margin-bottom:1.25rem; }
         .qr-frame {
-            display:inline-flex; align-items:center; justify-content:center; width:240px; max-width:100%;
-            aspect-ratio:1/1; background:#fff; border:1px solid var(--line); border-radius:12px; padding:8px;
+            display:inline-flex; align-items:center; justify-content:center; width:300px; max-width:100%;
+            aspect-ratio:1/1; background:#fff; border:2px solid var(--line); border-radius:16px; padding:14px;
         }
         .qr-frame canvas { width:100%; height:100%; image-rendering:pixelated; display:block; }
         .qr-fallback { color:var(--danger); font-size:.85rem; padding:.5rem; }
@@ -464,9 +464,9 @@ $state = $has_2fa ? 'enabled' : ($success !== '' ? 'disabled' : 'setup');
 <?php else: ?>
     <!-- ===== ติดตั้ง 2FA ===== -->
     <ol class="steps">
-        <li><span>ติดตั้งแอป <strong>Google Authenticator</strong> หรือ <strong>Microsoft Authenticator</strong> บนมือถือ</span></li>
-        <li><span>เลือก “เพิ่มบัญชี” แล้ว<strong>สแกน QR Code</strong> ด้านล่าง หรือกรอกรหัสลับด้วยตนเอง</span></li>
-        <li><span>กรอกรหัส 6 หลักที่แอปแสดง แล้วกด <strong>ยืนยันและบันทึก</strong></span></li>
+        <li><span>ติดตั้งแอป <strong>Google Authenticator</strong> บนมือถือ (ใช้โปรแกรมเดียวกันนี้ได้กับทุกบัญชี)</span></li>
+        <li><span>เปิดแอป กดปุ่ม <strong>+ เพิ่มบัญชี</strong> เลือก <strong>“สแกน QR Code”</strong> แล้วส่องไปที่ QR ด้านล่าง (ถือมือถือนิ่ง ๆ ให้ QR อยู่กลางจอ ห่างประมาณ 15–30 ซม.)</span></li>
+        <li><span>แอปจะเพิ่มบัญชี <strong>SOH-Tea-Na-Admin</strong> ให้อัตโนมัติ จากนั้นกรอกรหัส 6 หลักที่แอปแสดงในช่องด้านล่าง แล้วกด <strong>ยืนยันและบันทึก</strong></span></li>
     </ol>
 
     <section class="panel" aria-label="QR Code สำหรับตั้งค่า 2FA">
@@ -476,7 +476,7 @@ $state = $has_2fa ? 'enabled' : ($success !== '' ? 'disabled' : 'setup');
         </div>
         <noscript><p class="qr-fallback">ต้องเปิด JavaScript เพื่อแสดง QR Code หรือกรอกรหัสลับด้านล่างแทน</p></noscript>
 
-        <p class="secret-label">สแกนไม่ได้? กรอกรหัสลับนี้ในแอป (ประเภท: ตามเวลา / Time-based)</p>
+        <p class="secret-label">สแกนไม่ได้? ใน Google Authenticator เลือก “กรอกรหัสตั้งค่าด้วยตนเอง” แล้วใส่ชื่อบัญชีว่า <strong>SOH-Tea-Na-Admin</strong> และกรอกรหัสลับนี้ (ประเภท: ตามเวลา / Time-based)</p>
         <div class="secret-key" id="secretKey" data-secret="<?= e($setup_secret) ?>"><?= e($secret_spaced) ?></div>
 
         <div class="panel-actions">

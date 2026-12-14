@@ -149,6 +149,42 @@ function verifyTOTPCode($secret, $code, $window = 2, $period = 30) {
 }
 
 /**
+ * ตรวจสอบ TOTP และคืนค่า counter ที่ตรง (สำหรับกัน replay)
+ *
+ * ฟังก์ชันนี้ถูกเรียกโดย login.php เพื่อตรวจรหัส 2FA โดยไม่ให้ใช้รหัสเดิมซ้ำ:
+ * คืนค่า time-step counter ที่จับคู่ได้ ถ้า counter นั้นมากกว่า $lastCounter
+ * (หรือ $lastCounter เป็น null) มิฉะนั้นคืนค่า null
+ *
+ * @param string      $secret      Secret Key (Base32)
+ * @param string      $code        รหัสที่ผู้ใช้กรอก (6 หลัก)
+ * @param int         $window      ช่วงเวลา (±window * period) ค่าเริ่มต้น 1
+ * @param int         $period      ขนาดช่วงเวลา (วินาที) ค่าเริ่มต้น 30
+ * @param int|null    $lastCounter counter ล่าสุดที่เคยใช้สำเร็จ (null = ยังไม่เคยใช้)
+ * @return int|null ค่า counter ที่ใช้ได้ หรือ null ถ้าไม่ผ่าน / ใช้ซ้ำ
+ */
+function verifyTOTPCounter($secret, $code, $window = 1, $period = 30, $lastCounter = null)
+{
+    $code = trim((string)$code);
+    if (!preg_match('/^[0-9]{6}$/', $code)) {
+        return null;
+    }
+    $current = (int)floor(time() / max(1, (int)$period));
+    for ($i = -(int)$window; $i <= (int)$window; $i++) {
+        $counter = $current + $i;
+        if ($counter < 0) {
+            continue;
+        }
+        if ($lastCounter !== null && $counter <= (int)$lastCounter) {
+            continue; // กันใช้รหัสเดิมซ้ำ (replay)
+        }
+        if (hash_equals(hotp_sha1($secret, $counter), $code)) {
+            return $counter;
+        }
+    }
+    return null;
+}
+
+/**
  * สร้าง URL สำหรับ QR Code (otpauth:// provisioning URI)
  * ผู้ใช้สแกน QR Code ด้วยแอป Google Authenticator/Microsoft Authenticator
  * @param string $secret Secret Key (Base32)

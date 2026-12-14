@@ -65,6 +65,9 @@
                         <a href="login.php" class="nav-cta">
                             <i class="fas fa-sign-in-alt"></i> ลงชื่อเข้าใช้งาน
                         </a>
+                        <a href="login.php?citizen=1" class="nav-cta" style="background:#fff; color:#1a7a5a; border:1px solid #1a7a5a; margin-left:.5rem;">
+                            <i class="fas fa-user"></i> สำหรับประชาชน
+                        </a>
                         <?php endif; ?>
                     </li>
                     <li style="display: flex; align-items: center; list-style: none;">

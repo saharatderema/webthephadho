@@ -60,7 +60,8 @@ function ssoFail(string $message): void
 {
     $_SESSION['login_error'] = $message;
     unset($_SESSION['sso_state']);
-    header('Location: login.php');
+    // โหมด SSO-only: login.php ปกติจะเด้งไป EDS ทันที จึงกลับฟอร์มประชาชนพร้อมข้อความแทน (กันวนลูป)
+    header('Location: login.php?citizen=1');
     exit;
 }
 

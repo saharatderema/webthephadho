@@ -99,6 +99,40 @@ function dashboardFor(string $role): string
     return $role === 'admin' ? 'page/admin/main_admin.php' : 'main.php';
 }
 
+/* ใช้หน้า Login ของ EDS เป็นทางเข้าเจ้าหน้าที่เพียงทางเดียวหรือไม่
+   (ต้องเปิดทั้ง USE_SSO_REDIRECT และ USE_CENTRAL_AUTH ใน .env) */
+function ssoOnlyEnabled(): bool
+{
+    return defined('USE_SSO_REDIRECT') && USE_SSO_REDIRECT
+        && defined('USE_CENTRAL_AUTH') && USE_CENTRAL_AUTH;
+}
+
+/** สร้าง sso_state + (ถ้ามี) เก็บ return_to แล้วส่งไปหน้า Login ของ EDS
+ *  คืนค่า true เมื่อส่ง redirect สำเร็จ (ผู้เรียกต้อง exit ทันที) */
+function ssoRedirectToEds(string $return_to): bool
+{
+    $ssoReturn = defined('SSO_RETURN_URL') ? (string)SSO_RETURN_URL : '';
+    $p = $ssoReturn !== '' ? parse_url($ssoReturn) : false;
+    $hostOk = $p && !empty($p['host'])
+        && in_array(strtolower((string)$p['host']), ['www.thephadho.com', 'thephadho.com', 'localhost', '127.0.0.1'], true)
+        && preg_match('#auth_callback\.php$#', (string)($p['path'] ?? '')) === 1
+        && (strtolower((string)($p['scheme'] ?? '')) === 'https'
+            || (in_array(strtolower((string)$p['host']), ['localhost', '127.0.0.1'], true)
+                && strtolower((string)($p['scheme'] ?? '')) === 'http'));
+    if (!$hostOk || !defined('CENTRAL_AUTH_URL') || (string)CENTRAL_AUTH_URL === '') {
+        return false;
+    }
+    if ($return_to !== '') {
+        $_SESSION['return_to'] = $return_to;
+    }
+    $state = bin2hex(random_bytes(32));
+    $_SESSION['sso_state'] = $state;
+    $sep = (strpos((string)CENTRAL_AUTH_URL, '?') === false) ? '?' : '&';
+    header('Location: ' . (string)CENTRAL_AUTH_URL . $sep
+        . 'sso_return=' . urlencode($ssoReturn) . '&sso_state=' . urlencode($state));
+    return true;
+}
+
 /** ล้างข้อมูลตัวตน/สิทธิ์ของเซสชันเดิม กันข้อมูลบัญชีก่อนหน้าค้างข้ามผู้ใช้ */
 function clearAuthSession(): void
 {
@@ -577,9 +611,12 @@ function handleCitizenLogin(PDO $pdo, string $return_to): string
    ============================================================ */
 function failPending(string $message): void
 {
+    // ประชาชนต้องกลับฟอร์มประชาชน (ไม่ใช่หน้า login ปกติที่อาจเด้งไป EDS ในโหมด SSO-only)
+    $isCitizen = (($_SESSION['pending_2fa']['entity_type'] ?? '') === 'citizen')
+        || (($_SESSION['selected_role'] ?? '') === 'citizen');
     unset($_SESSION['awaiting_2fa'], $_SESSION['pending_2fa'], $_SESSION['pending_2fa_at'], $_SESSION['return_to']);
     $_SESSION['login_error'] = $message;
-    header('Location: login.php');
+    header('Location: login.php' . ($isCitizen ? '?citizen=1' : ''));
     exit;
 }
 
@@ -785,39 +822,35 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST'
     exit;
 }
 
-/* SSO (ระยะยาว): ?sso=1 หรือกดปุ่มในหน้า login -> ส่งไป EDS พร้อม sso_return/sso_state
+/* โหมดเฉพาะประชาชน: ?citizen=1 — ใช้ฟอร์มประชาชนของเว็บนี้เท่านั้น (ประชาชนไม่มีบัญชีใน EDS)
+   คง return_to ไว้ใน Session เพื่อส่งต่อหลังยืนยัน 2FA สำเร็จ */
+$citizenOnly = (($_GET['citizen'] ?? '') === '1') || (($_GET['sso'] ?? '') === '0');
+if ($citizenOnly && $return_to !== '') {
+    $_SESSION['return_to'] = $return_to;
+}
+
+/* SSO เป็นทางเข้าเจ้าหน้าที่เพียงทางเดียว (ไม่แสดงฟอร์มเจ้าหน้าที่ของเว็บนี้ซ้ำซ้อน):
+   เปิดหน้า login.php ปกติ (GET, ไม่ใช่โหมดประชาชน, ไม่ได้อยู่ในขั้นรอ 2FA ประชาชน)
+   -> ส่งต่อไปหน้า Login ของ EDS ทันทีพร้อม sso_return/sso_state
    เปิดเฉพาะเมื่อ USE_SSO_REDIRECT=true และ USE_CENTRAL_AUTH=true ใน .env เท่านั้น
-   (ค่าเริ่มต้นปิด: พฤติกรรมเดิมทุกอย่างไม่เปลี่ยนแปลง) */
+   (ปิดสวิตช์ = กลับไปฟอร์มเดิมทั้งหมดทันที) */
 if (($_SERVER['REQUEST_METHOD'] ?? '') === 'GET'
-    && (($_GET['sso'] ?? '') === '1')
-    && defined('USE_SSO_REDIRECT') && USE_SSO_REDIRECT
-    && defined('USE_CENTRAL_AUTH') && USE_CENTRAL_AUTH
+    && !$citizenOnly
+    && ssoOnlyEnabled()
     && empty($_SESSION['awaiting_2fa'])
-    && ($_SESSION['logged_in'] ?? false) !== true) {
-    $ssoReturn = defined('SSO_RETURN_URL') ? (string)SSO_RETURN_URL : '';
-    $p = $ssoReturn !== '' ? parse_url($ssoReturn) : false;
-    $hostOk = $p && !empty($p['host'])
-        && in_array(strtolower((string)$p['host']), ['www.thephadho.com', 'thephadho.com', 'localhost', '127.0.0.1'], true)
-        && preg_match('#auth_callback\.php$#', (string)($p['path'] ?? '')) === 1
-        && (strtolower((string)($p['scheme'] ?? '')) === 'https'
-            || (in_array(strtolower((string)$p['host']), ['localhost', '127.0.0.1'], true)
-                && strtolower((string)($p['scheme'] ?? '')) === 'http'));
-    if ($hostOk && $return_to !== '') {
-        $_SESSION['return_to'] = $return_to;
-    }
-    if ($hostOk) {
-        $state = bin2hex(random_bytes(32));
-        $_SESSION['sso_state'] = $state;
-        $sep = (strpos($ssoReturn, '?') === false) ? '?' : '&';
-        header('Location: ' . (string)CENTRAL_AUTH_URL . $sep
-            . 'sso_return=' . urlencode($ssoReturn) . '&sso_state=' . urlencode($state));
-        exit;
-    }
+    && ($_SESSION['logged_in'] ?? false) !== true
+    && ssoRedirectToEds($return_to)) {
+    exit;
 }
 
 $error         = (string)($_SESSION['login_error'] ?? '');
 unset($_SESSION['login_error']);
-$selected_role = normalizeRole($_SESSION['selected_role'] ?? 'staff');
+$selected_role = $citizenOnly ? 'citizen' : normalizeRole($_SESSION['selected_role'] ?? 'staff');
+// โหมด SSO-only: ถ้ามีข้อความผิดพลาดจาก callback (เช่น m_web != 1) ให้คงข้อความไว้บนฟอร์มประชาชน
+// แทนการเด้งวนกลับไป EDS ทันที โดยไม่ลบ login_error ที่ตั้งไว้ก่อนหน้านี้
+if ($citizenOnly && $return_to === '' && !empty($_SESSION['return_to'])) {
+    $return_to = (string)$_SESSION['return_to'];
+}
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $action = is_string($_POST['action'] ?? null) ? $_POST['action'] : '';
@@ -933,8 +966,7 @@ $pending = $_SESSION['pending_2fa'] ?? null;
 $awaiting_2fa = !empty($_SESSION['awaiting_2fa']);
 $pendingCentral = $awaiting_2fa && !empty($_SESSION['pending_2fa']['central_auth']);
 $centralAuthUrl = defined('CENTRAL_AUTH_URL') ? (string)CENTRAL_AUTH_URL : 'https://eds.thephadho.com/login.php';
-$ssoEnabled = defined('USE_SSO_REDIRECT') && USE_SSO_REDIRECT
-    && defined('USE_CENTRAL_AUTH') && USE_CENTRAL_AUTH;
+$ssoEnabled = ssoOnlyEnabled();
 ?>
 <!DOCTYPE html>
 <html lang="th">
@@ -1087,6 +1119,7 @@ $ssoEnabled = defined('USE_SSO_REDIRECT') && USE_SSO_REDIRECT
             <p>เข้าสู่ระบบเพื่อใช้งานระบบจัดการสมาชิก</p>
         </div>
 
+        <?php if (!$ssoEnabled): ?>
         <div class="role-selector" role="group" aria-label="เลือกประเภทผู้ใช้">
             <button type="button" id="btn-staff" class="role-btn<?= $selected_role === 'staff' ? ' active' : '' ?>" aria-pressed="<?= $selected_role === 'staff' ? 'true' : 'false' ?>">
                 <i class="fas fa-user-md" aria-hidden="true"></i> เจ้าหน้าที่
@@ -1095,6 +1128,7 @@ $ssoEnabled = defined('USE_SSO_REDIRECT') && USE_SSO_REDIRECT
                 <i class="fas fa-user" aria-hidden="true"></i> ประชาชน
             </button>
         </div>
+        <?php endif; ?>
 
         <div id="clientError" class="alert-error<?= $error === '' ? ' hidden' : '' ?>" role="alert" aria-live="assertive">
             <i class="fas fa-exclamation-circle" aria-hidden="true"></i><span id="clientErrorText"><?= e($error) ?></span>
@@ -1106,6 +1140,7 @@ $ssoEnabled = defined('USE_SSO_REDIRECT') && USE_SSO_REDIRECT
             <input type="hidden" name="user_type" id="user_type" value="<?= e($selected_role) ?>">
             <input type="hidden" name="return" value="<?= e($return_to) ?>">
 
+            <?php if (!$ssoEnabled): ?>
             <div id="staff-fields" class="<?= $selected_role === 'staff' ? '' : 'hidden' ?>">
                 <div class="input-group">
                     <input type="email" name="email" id="email" class="input-field" placeholder="name@hospital.or.th"
@@ -1123,6 +1158,7 @@ $ssoEnabled = defined('USE_SSO_REDIRECT') && USE_SSO_REDIRECT
                     </button>
                 </div>
             </div>
+            <?php endif; ?>
 
             <div id="citizen-fields" class="<?= $selected_role === 'citizen' ? '' : 'hidden' ?>">
                 <div class="input-group">
@@ -1146,10 +1182,12 @@ $ssoEnabled = defined('USE_SSO_REDIRECT') && USE_SSO_REDIRECT
         </form>
 
         <?php if ($ssoEnabled): ?>
-        <a href="login.php?sso=1<?= $return_to !== '' ? '&return=' . urlencode($return_to) : '' ?>" class="btn-login" style="text-decoration:none; margin-top:.9rem; background:linear-gradient(135deg,var(--green-900),var(--green-700));">
-            <i class="fas fa-right-to-bracket" aria-hidden="true"></i> เข้าสู่ระบบผ่าน EDS (ระบบกลาง)
-        </a>
-        <p class="field-hint" style="margin-top:.5rem;"><i class="fas fa-shield-alt" aria-hidden="true"></i> เจ้าหน้าที่: ยืนยันตัวตนที่ระบบกลาง EDS แล้วกลับมายังเว็บนี้อัตโนมัติ (ต้องได้รับสิทธิ์ m_web=1 ในระบบกลาง)</p>
+        <div style="text-align:center; margin-top:1rem;">
+            <p class="field-hint" style="justify-content:center;"><i class="fas fa-user-md" aria-hidden="true"></i> เจ้าหน้าที่ให้เข้าสู่ระบบที่ EDS โดยตรง</p>
+            <a href="login.php?sso=1<?= $return_to !== '' ? '&return=' . urlencode($return_to) : '' ?>" class="btn-back-home" style="margin-top:.4rem;">
+                <i class="fas fa-right-to-bracket" aria-hidden="true"></i> ไปหน้าเข้าสู่ระบบ EDS (เจ้าหน้าที่)
+            </a>
+        </div>
         <?php endif; ?>
 
         <?php else: ?>
@@ -1229,7 +1267,7 @@ $ssoEnabled = defined('USE_SSO_REDIRECT') && USE_SSO_REDIRECT
     }
     function clearError() { if (errBox) errBox.classList.add('hidden'); }
 
-    /* ---------- แสดง/ซ่อนรหัสผ่าน ---------- */
+    /* ---------- แสดง/ซ่อนรหัสผ่าน (มีเฉพาะเมื่อแสดงฟอร์มเจ้าหน้าที่) ---------- */
     var toggle = $('togglePassword'), pwd = $('password'), icon = $('passwordIcon');
     if (toggle && pwd && icon) {
         toggle.addEventListener('click', function () {
@@ -1246,6 +1284,7 @@ $ssoEnabled = defined('USE_SSO_REDIRECT') && USE_SSO_REDIRECT
     var staffBox = $('staff-fields'), citizenBox = $('citizen-fields'), typeInput = $('user_type');
 
     function setGroup(box, enabled) {
+        if (!box) return;
         box.classList.toggle('hidden', !enabled);
         Array.prototype.forEach.call(box.querySelectorAll('input'), function (el) {
             el.disabled = !enabled;
@@ -1254,13 +1293,13 @@ $ssoEnabled = defined('USE_SSO_REDIRECT') && USE_SSO_REDIRECT
     }
     function setRole(role) {
         var isStaff = role === 'staff';
-        btnStaff.classList.toggle('active', isStaff);
-        btnCitizen.classList.toggle('active', !isStaff);
-        btnStaff.setAttribute('aria-pressed', isStaff ? 'true' : 'false');
-        btnCitizen.setAttribute('aria-pressed', isStaff ? 'false' : 'true');
+        if (btnStaff) btnStaff.classList.toggle('active', isStaff);
+        if (btnCitizen) btnCitizen.classList.toggle('active', !isStaff);
+        if (btnStaff) btnStaff.setAttribute('aria-pressed', isStaff ? 'true' : 'false');
+        if (btnCitizen) btnCitizen.setAttribute('aria-pressed', isStaff ? 'false' : 'true');
         setGroup(staffBox, isStaff);
         setGroup(citizenBox, !isStaff);
-        typeInput.value = isStaff ? 'staff' : 'citizen';
+        if (typeInput) typeInput.value = isStaff ? 'staff' : 'citizen';
         clearError();
     }
     if (btnStaff && btnCitizen) {
@@ -1279,7 +1318,7 @@ $ssoEnabled = defined('USE_SSO_REDIRECT') && USE_SSO_REDIRECT
     if (loginForm) {
         loginForm.addEventListener('submit', function (ev) {
             var msg = '';
-            if (typeInput.value === 'staff') {
+            if (typeInput && typeInput.value === 'staff' && $('email') && $('password')) {
                 if (!$('email').value.trim() || !$('password').value) msg = 'กรุณากรอกอีเมลและรหัสผ่าน';
             } else {
                 var id = $('idcard').value.replace(/\D/g, ''), tel = $('mobile').value.replace(/\D/g, '');

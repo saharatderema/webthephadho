@@ -168,14 +168,20 @@ if ($visitor_alert) {
     unset($_SESSION['visitor_message']);
 }
 // ข้อผิดพลาดจากการยืนยันตัวตน (เช่น 2FA หมดอายุ/CSRF/callback) ที่ส่งมาหน้าเว็บหลัก
-$auth_flash_error = (string)($_SESSION['flash_error'] ?? '');
-if ($auth_flash_error !== '') {
-    unset($_SESSION['flash_error']);
+// แสดงครั้งเดียวและหมดอายุใน 60 วินาที; ถ้าล็อกอินสำเร็จแล้วไม่แสดงข้อความเก่าเด็ดขาด
+$auth_flash_error = '';
+if (!($logged_in ?? false)) {
+    $auth_flash_error = (string)($_SESSION['flash_error'] ?? '');
+    $flash_at = (int)($_SESSION['flash_error_at'] ?? 0);
+    if ($auth_flash_error !== '' && $flash_at > 0 && (time() - $flash_at) > 60) {
+        $auth_flash_error = '';
+    }
+    if ($auth_flash_error === '' && !empty($_SESSION['login_error'])) {
+        // backward-compat: ข้อความเก่าที่ไม่มี timestamp ให้แสดงครั้งเดียวแล้วล้างทันทีเช่นกัน
+        $auth_flash_error = (string)$_SESSION['login_error'];
+    }
 }
-if ($auth_flash_error === '' && !empty($_SESSION['login_error'])) {
-    $auth_flash_error = (string)$_SESSION['login_error'];
-    unset($_SESSION['login_error']);
-}
+unset($_SESSION['flash_error'], $_SESSION['flash_error_at'], $_SESSION['login_error']);
 
 // CSRF Token
 if (empty($_SESSION['csrf_token'])) {

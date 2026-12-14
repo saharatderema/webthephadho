@@ -58,9 +58,14 @@ function ssoDashboardFor(string $role): string
 
 function ssoFail(string $message): void
 {
-    $_SESSION['login_error'] = $message;
+    // ถ้าล็อกอินสำเร็จอยู่แล้ว (แท็บ/คำขอซ้ำหลัง callback สำเร็จ) อย่าสร้างแจ้งเตือนผิดซ้ำ
+    if (($_SESSION['logged_in'] ?? false) === true) {
+        header('Location: main.php');
+        exit;
+    }
     $_SESSION['flash_error'] = $message;
-    unset($_SESSION['sso_state']);
+    $_SESSION['flash_error_at'] = time();
+    unset($_SESSION['login_error'], $_SESSION['sso_state']);
     // ข้อผิดพลาดจากการยืนยันตัวตน: ส่งกลับหน้าเว็บหลักเสมอ (ไม่วนกลับฟอร์ม/EDS)
     header('Location: main.php');
     exit;
@@ -159,7 +164,7 @@ foreach ([
     'person_id', 'person_idcard', 'person_mobile', 'person_name',
     'logged_in', 'last_activity', 'login_time', 'login_success', 'visitor', 'visitor_message',
     'force_2fa_setup', 'show_2fa_prompt', 'pending_2fa_secret',
-    'pending_2fa', 'pending_2fa_at', 'awaiting_2fa', 'flash_success', 'sso_state',
+    'pending_2fa', 'pending_2fa_at', 'awaiting_2fa', 'flash_success', 'flash_error', 'flash_error_at', 'login_error', 'sso_state',
 ] as $k) {
     unset($_SESSION[$k]);
 }

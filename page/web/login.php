@@ -18,5 +18,3 @@ if (session_status() === PHP_SESSION_NONE) {
 }
 header('Location: ../../login.php', true, 302);
 exit;
-
-// กำหนด session cookie params สำหรับ PHP 8.3 (ต้องก่อน session_start)

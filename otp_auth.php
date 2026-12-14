@@ -80,14 +80,12 @@ function generateTOTPSecret($byteLength = 20) {
 function hotp_sha1($secret, $counter) {
     $secret_bytes = base32_decode($secret);
 
-    // แป็ก counter เป็น 8 ไบต์ big-endian
-    if (PHP_INT_SIZE >= 8) {
-        // 64-bit PHP
-        $counter_bytes = pack('J', $counter);
-    } else {
-        // 32-bit PHP (fallback)
-        $counter_bytes = pack('N*', 0) . pack('N*', $counter);
-    }
+    // แป็ก counter เป็น 8 ไบต์ big-endian ตามมาตรฐาน RFC 4226/6238
+    // ประกอบจาก pack('N', ...) สองก้อน (4 ไบต์บน + 4 ไบต์ล่าง) ซึ่งให้ผลเดียวกันทุกแพลตฟอร์ม
+    // หมายเหตุ: 'J' และ 'Q' ใน PHP เป็น unsigned long long แบบ machine byte order (บน x86 = little-endian)
+    // จึงไม่ใช้ทั้งคู่ เพื่อไม่ให้ลำดับไบต์ขึ้นกับเครื่องโฮสต์
+    $counter = (int)$counter;
+    $counter_bytes = pack('N2', intdiv($counter, 4294967296), $counter % 4294967296);
 
     // คำนวณ HMAC-SHA1
     $hash = hash_hmac('sha1', $counter_bytes, $secret_bytes, true);
@@ -199,16 +197,12 @@ function getQRCodeUrl($secret, $label, $issuer = 'SOPHONA 2FA') {
     return "otpauth://totp/{$path}?secret={$secret}&issuer={$issuer_enc}&algorithm=SHA1&digits=6&period=30";
 }
 
-/**
- * สร้าง URL รูปภาพ QR Code โดยใช้ QR Server API
- * @param string $otpauth_url URL จาก getQRCodeUrl()
- * @param int $size ขนาด QR Code (พิกเซล)
- * @return string URL รูปภาพ QR Code
+/*
+ * หมายเหตุ: เดิมมีฟังก์ชัน getQRCodeImage() ที่ส่ง otpauth URI (ซึ่งมี secret)
+ * ไปสร้าง QR Code ที่ api.qrserver.com — ลบออกแล้วเพื่อความปลอดภัย
+ * ปัจจุบัน QR Code สร้างในเบราว์เซอร์ของผู้ใช้เองด้วยไฟล์
+ * assets/js/qrcode.min.js (setup_2fa.php) secret จึงไม่เคยออกจากระบบ
  */
-function getQRCodeImage($otpauth_url, $size = 200) {
-    $encoded_url = rawurlencode($otpauth_url);
-    return "https://api.qrserver.com/v1/create-qr-code/?size={$size}x{$size}&data={$encoded_url}&color=000000&bgcolor=FFFFFF";
-}
 
 /**
  * ตรวจสอบว่า secret เป็น Base32 ที่ถูกต้องหรือไม่

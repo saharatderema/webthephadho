@@ -113,7 +113,6 @@ $secondaryUrl = trim($intro['button_secondary_url'] ?? 'https://www.royaloffice.
 
         html, body {
             min-height: 100%;
-            height: 100%;
         }
 
         body {
@@ -125,11 +124,15 @@ $secondaryUrl = trim($intro['button_secondary_url'] ?? 'https://www.royaloffice.
             display: flex;
             align-items: center;
             justify-content: center;
-            padding: 30px 20px;
+            /* ใช้ dvh ให้พอดีจอจริงของมือถือ/โน้ตบุ๊ก (เผื่อแถบที่อยู่เบราว์เซอร์) โดยมี vh สำรอง */
+            min-height: 100vh;
+            min-height: 100dvh;
+            padding: clamp(12px, 3vh, 28px) 16px;
         }
 
         .page-shell {
             width: min(100%, 980px);
+            margin: auto;
         }
 
         .gov-card {
@@ -155,7 +158,7 @@ $secondaryUrl = trim($intro['button_secondary_url'] ?? 'https://www.royaloffice.
             align-items: center;
             justify-content: center;
             gap: 18px;
-            padding: 26px 28px 18px;
+            padding: clamp(14px, 3vh, 26px) 28px clamp(10px, 2vh, 18px);
             background: linear-gradient(180deg, rgba(17, 87, 66, 0.04), rgba(255,255,255,0));
             text-align: center;
         }
@@ -194,7 +197,9 @@ $secondaryUrl = trim($intro['button_secondary_url'] ?? 'https://www.royaloffice.
         }
 
         .hero-panel {
-            padding: 0 28px 18px;
+            padding: 0 28px clamp(10px, 2vh, 18px);
+            display: flex;
+            justify-content: center;
         }
 
         .hero-image-wrap {
@@ -204,6 +209,13 @@ $secondaryUrl = trim($intro['button_secondary_url'] ?? 'https://www.royaloffice.
             border: 1px solid rgba(15, 59, 46, 0.12);
             background: #edf5f0;
             box-shadow: inset 0 0 0 1px rgba(255,255,255,0.5);
+            /* จำกัดขนาดกล่องรูปไม่ให้เกินจอ: กว้างตามการ์ด แต่สูงไม่เกิน ~52dvh */
+            width: 100%;
+            max-height: 52vh;
+            max-height: 52dvh;
+            display: flex;
+            align-items: center;
+            justify-content: center;
         }
 
         .hero-image-wrap::after {
@@ -215,9 +227,13 @@ $secondaryUrl = trim($intro['button_secondary_url'] ?? 'https://www.royaloffice.
 
         .hero-image {
             display: block;
+            /* พอดีจอโดยไม่ตัดรูป: กว้างเต็มกล่อง แต่แคบลงเองเมื่อติดเพดานความสูง */
             width: 100%;
-            height: auto;
-            /* แสดงเต็มรูปตามขนาดจริง ไม่ตัด ไม่ยืด */
+            height: 100%;
+            max-height: 52vh;
+            max-height: 52dvh;
+            object-fit: contain;
+            object-position: center;
         }
 
         .cta-row {
@@ -225,7 +241,7 @@ $secondaryUrl = trim($intro['button_secondary_url'] ?? 'https://www.royaloffice.
             justify-content: center;
             gap: 16px;
             flex-wrap: wrap;
-            padding: 26px 28px 32px;
+            padding: clamp(12px, 2.5vh, 26px) 28px clamp(14px, 3vh, 32px);
         }
 
         .cta-btn {
@@ -262,7 +278,7 @@ $secondaryUrl = trim($intro['button_secondary_url'] ?? 'https://www.royaloffice.
         }
 
         .site-note {
-            padding: 0 28px 26px;
+            padding: 0 28px clamp(14px, 2.5vh, 26px);
             text-align: center;
             font-size: 0.9rem;
             color: #5d766d;
@@ -271,13 +287,24 @@ $secondaryUrl = trim($intro['button_secondary_url'] ?? 'https://www.royaloffice.
 
         @media (max-width: 640px) {
             body {
-                padding: 18px 14px;
+                padding: 12px 14px;
             }
 
             .header-bar {
                 flex-direction: column;
-                padding: 20px 18px 15px;
+                padding: 16px 18px 12px;
                 gap: 10px;
+            }
+
+            .logo-mark {
+                width: 56px;
+                height: 56px;
+            }
+
+            .hero-image-wrap,
+            .hero-image {
+                max-height: 48vh;
+                max-height: 48dvh;
             }
 
             .brand-copy {

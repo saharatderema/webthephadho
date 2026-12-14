@@ -62,6 +62,25 @@ try {
 }
 
 $imageSrc = resolveIntroImage($intro['image_path'] ?? 'img/intro/intro1.jpg');
+
+// ขนาดจริงของรูป (เพื่อแสดงเต็มรูปตามสัดส่วน + ใส่ width/height กันหน้าเด้ง)
+// อ่านเฉพาะไฟล์ในเครื่องเว็บเท่านั้น; ถ้าเป็น URL ภายนอกหรือไฟล์หาย จะไม่ใส่ขนาด (auto)
+$heroWidth = 0;
+$heroHeight = 0;
+if (!preg_match('/^https?:\/\//', $imageSrc)) {
+    $relPath = ltrim(str_replace('\\', '/', (string)parse_url($imageSrc, PHP_URL_PATH)), '/');
+    if (!empty(BASE_PATH) && str_starts_with($relPath, ltrim(BASE_PATH, '/') . '/')) {
+        $relPath = substr($relPath, strlen(ltrim(BASE_PATH, '/')) + 1);
+    }
+    $localFile = __DIR__ . '/' . $relPath;
+    if (file_exists($localFile)) {
+        $info = @getimagesize($localFile);
+        if ($info) {
+            $heroWidth = (int)$info[0];
+            $heroHeight = (int)$info[1];
+        }
+    }
+}
 $primaryText = trim($intro['button_primary_text'] ?? 'เข้าสู่เว็บไซต์ สสอ.เทพา');
 $primaryUrl = trim($intro['button_primary_url'] ?? 'main.php');
 $secondaryText = trim($intro['button_secondary_text'] ?? 'ถวายพระพร');
@@ -197,9 +216,8 @@ $secondaryUrl = trim($intro['button_secondary_url'] ?? 'https://www.royaloffice.
         .hero-image {
             display: block;
             width: 100%;
-            height: clamp(300px, 50vw, 620px);
-            object-fit: cover;
-            object-position: center;
+            height: auto;
+            /* แสดงเต็มรูปตามขนาดจริง ไม่ตัด ไม่ยืด */
         }
 
         .cta-row {
@@ -294,7 +312,7 @@ $secondaryUrl = trim($intro['button_secondary_url'] ?? 'https://www.royaloffice.
 
             <div class="hero-panel">
                 <div class="hero-image-wrap">
-                    <img class="hero-image" src="<?php echo htmlspecialchars($imageSrc, ENT_QUOTES, 'UTF-8'); ?>" alt="<?php echo htmlspecialchars($intro['title'] ?? 'ภาพถวายพระพร', ENT_QUOTES, 'UTF-8'); ?>">
+                    <img class="hero-image" src="<?php echo htmlspecialchars($imageSrc, ENT_QUOTES, 'UTF-8'); ?>" alt="<?php echo htmlspecialchars($intro['title'] ?? 'ภาพถวายพระพร', ENT_QUOTES, 'UTF-8'); ?>"<?php if ($heroWidth > 0 && $heroHeight > 0): ?> width="<?php echo $heroWidth; ?>" height="<?php echo $heroHeight; ?>"<?php endif; ?> fetchpriority="high">
                 </div>
             </div>
 

@@ -394,6 +394,12 @@ $state = $has_2fa ? 'enabled' : ($success !== '' ? 'disabled' : 'setup');
         .btn:focus-visible, .back-link:focus-visible { outline:3px solid #8fd3b8; outline-offset:2px; }
         .btn-primary { background:linear-gradient(135deg,var(--green-900),var(--green-700)); }
         .btn-primary:hover { box-shadow:0 8px 24px rgba(10,76,58,.3); }
+        .btn-reset {
+            background:#fff7ed; color:#9a3412; border:2px dashed #f59e0b;
+            font-weight:600; margin-top:1rem;
+        }
+        .btn-reset:hover { border-color:#d97706; background:#ffedd5; box-shadow:0 8px 24px rgba(217,119,6,.18); }
+        .reset-hint { color:var(--muted); font-size:.85rem; text-align:center; margin-top:.5rem; line-height:1.6; }
         .btn-danger  { background:linear-gradient(135deg,#c53030,#e25555); }
         .btn-danger:hover { box-shadow:0 8px 24px rgba(197,48,48,.28); }
         .btn-ghost   { background:#fff; color:var(--green-900); border:1.5px solid var(--line); font-weight:500; }
@@ -501,12 +507,14 @@ $state = $has_2fa ? 'enabled' : ($success !== '' ? 'disabled' : 'setup');
         <div class="panel-actions">
             <button type="button" class="btn btn-ghost btn-sm" id="copySecret"><i class="far fa-copy" aria-hidden="true"></i> คัดลอกรหัสลับ</button>
             <a class="btn btn-ghost btn-sm" href="<?= e($otpauth_uri) ?>"><i class="fas fa-mobile-alt" aria-hidden="true"></i> เปิดในแอป (มือถือเครื่องนี้)</a>
-            <form method="post" id="regenForm">
-                <input type="hidden" name="csrf_token" value="<?= e($_SESSION['csrf_token']) ?>">
-                <input type="hidden" name="action" value="regenerate_secret">
-                <button type="submit" class="btn btn-ghost btn-sm"><i class="fas fa-redo-alt" aria-hidden="true"></i> ขอ QR Code ใหม่ (Reset)</button>
-            </form>
         </div>
+
+        <form method="post" id="regenForm">
+            <input type="hidden" name="csrf_token" value="<?= e($_SESSION['csrf_token']) ?>">
+            <input type="hidden" name="action" value="regenerate_secret">
+            <button type="submit" class="btn btn-reset" id="btnResetQr"><i class="fas fa-redo-alt" aria-hidden="true"></i> สแกน QR ไม่ติด? ขอ QR Code ใหม่ (Reset)</button>
+        </form>
+        <p class="reset-hint">กดปุ่มนี้เมื่อสแกน QR ไม่ผ่าน หรือต้องการเริ่มผูกแอปใหม่ — ระบบจะสร้าง QR ชุดใหม่ให้ทันที (QR เดิมใช้ไม่ได้แล้ว ต้องลบบัญชีเก่าในแอป Authenticator ด้วย)</p>
     </section>
 
     <form method="post" id="verifyForm" autocomplete="off">

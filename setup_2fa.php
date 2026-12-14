@@ -311,8 +311,7 @@ $state = $has_2fa ? 'enabled' : ($success !== '' ? 'disabled' : 'setup');
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Kanit:wght@300;400;500;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/sweetalert2@11/dist/sweetalert2.min.css">
+    <link href="https://fonts.googleapis.com/css2?family=Kanit:wght@400;600;700&display=swap" rel="stylesheet">
     <style nonce="<?= e($csp_nonce) ?>">
         :root {
             --green-900:#0a4c3a; --green-700:#1a7a5a; --green-500:#2a9a7a;
@@ -330,7 +329,7 @@ $state = $has_2fa ? 'enabled' : ($success !== '' ? 'disabled' : 'setup');
         }
         .container {
             width:100%; max-width:560px; background:#fff; border-radius:1.5rem;
-            padding:2.25rem 2rem; box-shadow:0 24px 60px rgba(10,76,58,.28);
+            padding:2.25rem 2rem; box-shadow:0 8px 24px rgba(10,76,58,.18);
         }
         .header { text-align:center; margin-bottom:1.75rem; }
         .icon-wrap {
@@ -379,7 +378,7 @@ $state = $has_2fa ? 'enabled' : ($success !== '' ? 'disabled' : 'setup');
         .otp-input {
             width:100%; padding:.8rem 1rem; border:2px solid var(--line); border-radius:14px;
             font-family:inherit; font-size:1.5rem; text-align:center; letter-spacing:.5rem;
-            background:var(--surface); color:var(--ink); transition:border-color .2s, box-shadow .2s;
+            background:var(--surface); color:var(--ink);
         }
         .otp-input::placeholder { letter-spacing:normal; font-size:1rem; color:#94aaa0; }
         .otp-input:focus { outline:none; border-color:var(--green-700); background:#fff; box-shadow:0 0 0 4px rgba(26,122,90,.14); }
@@ -388,20 +387,20 @@ $state = $has_2fa ? 'enabled' : ($success !== '' ? 'disabled' : 'setup');
             display:inline-flex; align-items:center; justify-content:center; gap:.5rem; width:100%;
             padding:.85rem 1.1rem; border:0; border-radius:14px; cursor:pointer; text-decoration:none;
             font-family:inherit; font-size:1rem; font-weight:600; color:#fff;
-            transition:transform .15s, box-shadow .15s;
+            transition:filter .15s;
         }
         .btn:hover { transform:translateY(-2px); }
         .btn:focus-visible, .back-link:focus-visible { outline:3px solid #8fd3b8; outline-offset:2px; }
         .btn-primary { background:linear-gradient(135deg,var(--green-900),var(--green-700)); }
-        .btn-primary:hover { box-shadow:0 8px 24px rgba(10,76,58,.3); }
+        .btn-primary:hover { filter:brightness(1.04); }
         .btn-reset {
             background:linear-gradient(135deg,#c53030,#e25555); color:#fff; border:0;
             font-weight:600; margin-top:1rem;
         }
-        .btn-reset:hover { box-shadow:0 8px 24px rgba(197,48,48,.28); }
+        .btn-reset:hover { filter:brightness(1.05); }
         .reset-hint { color:var(--muted); font-size:.85rem; text-align:center; margin-top:.5rem; line-height:1.6; }
         .btn-danger  { background:linear-gradient(135deg,#c53030,#e25555); }
-        .btn-danger:hover { box-shadow:0 8px 24px rgba(197,48,48,.28); }
+        .btn-danger:hover { filter:brightness(1.05); }
         .btn-ghost   { background:#fff; color:var(--green-900); border:1.5px solid var(--line); font-weight:500; }
         .btn-ghost:hover { border-color:var(--green-700); }
         .btn-sm { width:auto; padding:.5rem .95rem; font-size:.88rem; border-radius:10px; }
@@ -541,7 +540,6 @@ $state = $has_2fa ? 'enabled' : ($success !== '' ? 'disabled' : 'setup');
     <?php endif; ?>
 </main>
 
-<script src="https://cdn.jsdelivr.net/npm/sweetalert2@11/dist/sweetalert2.min.js" defer></script>
 <?php if ($state === 'setup'): ?>
 <!-- โหลดไลบรารี QR แบบปกติ (ห้าม defer) และวางไว้ก่อนสคริปต์วาด QR เพื่อให้ตัวแปร qrcode พร้อมใช้แน่นอน -->
 <script src="<?= e($QR_LIB_URL) ?>"></script>
@@ -550,6 +548,20 @@ $state = $has_2fa ? 'enabled' : ($success !== '' ? 'disabled' : 'setup');
 <script nonce="<?= e($csp_nonce) ?>">
 document.addEventListener('DOMContentLoaded', function () {
     'use strict';
+
+    /* ---------- สถานะกำลังดำเนินการ: ปิดปุ่มทันทีเมื่อส่งฟอร์ม (ลดอาการเหมือนค้าง/กดซ้ำ) ---------- */
+    ['verifyForm','disableForm','regenForm'].forEach(function (fid) {
+        var f = document.getElementById(fid);
+        if (!f) return;
+        f.addEventListener('submit', function () {
+            var btn = f.querySelector('button[type="submit"]');
+            if (btn && !btn.disabled) {
+                btn.disabled = true;
+                btn.dataset.orig = btn.innerHTML;
+                btn.innerHTML = '<i class="fas fa-spinner fa-spin" aria-hidden="true"></i> กำลังดำเนินการ…';
+            }
+        });
+    });
 
     /* ---------- ช่อง OTP: รับเฉพาะตัวเลข 6 หลัก ---------- */
     var otp = document.getElementById('otp_code');

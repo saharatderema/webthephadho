@@ -284,13 +284,17 @@ if ($_SERVER["REQUEST_METHOD"] === "POST" && isset($_POST['action'])) {
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>สำนักงานสาธารณสุขอำเภอเทพา | ระบบจัดการสมาชิก - ลงทะเบียน</title>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
-    <link href="https://fonts.googleapis.com/css2?family=Kanit:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
-    
-    <!-- SweetAlert2 - Load with fallback for production environments -->
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/sweetalert2@11/dist/sweetalert2.min.css">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Kanit:wght@400;600;700&display=swap" rel="stylesheet">
     <script>
-        // Fallback SweetAlert2 loader - handles CDN blocking issues
-        (function() {
+        // SweetAlert2 โหลดภายหลังแบบ idle ไม่บล็อกการแสดงหน้าแรก
+        // หน้าลงทะเบียนไม่ใช้ Swal ตอนเปิดหน้า จึงเลื่อน CSS/JS ไปโหลดเมื่อเบราว์เซอร์ว่าง
+        function loadSwalLazy() {
+            var css = document.createElement('link');
+            css.rel = 'stylesheet';
+            css.href = 'https://cdnjs.cloudflare.com/ajax/libs/sweetalert2/11.10.7/sweetalert2.min.css';
+            document.head.appendChild(css);
             var script = document.createElement('script');
             script.src = 'https://cdn.jsdelivr.net/npm/sweetalert2@11/dist/sweetalert2.all.min.js';
             script.async = true;
@@ -312,8 +316,13 @@ if ($_SERVER["REQUEST_METHOD"] === "POST" && isset($_POST['action'])) {
                 document.head.appendChild(fallbackScript);
             };
             document.head.appendChild(script);
-        })();
-        
+        }
+        if ('requestIdleCallback' in window) {
+            requestIdleCallback(loadSwalLazy, { timeout: 2500 });
+        } else {
+            window.addEventListener('load', function () { setTimeout(loadSwalLazy, 800); });
+        }
+
         // Queue for SweetAlert calls before library loads
         window.SwalQueue = window.SwalQueue || [];
         window.showSwal = function() {
@@ -358,16 +367,10 @@ if ($_SERVER["REQUEST_METHOD"] === "POST" && isset($_POST['action'])) {
         }
         .register-card {
             background: rgba(255, 255, 255, 0.96);
-            backdrop-filter: blur(16px);
             border-radius: 2rem;
             padding: 2.5rem 2rem;
-            box-shadow: 0 25px 60px rgba(10, 76, 58, 0.25);
+            box-shadow: 0 8px 24px rgba(10, 76, 58, 0.18);
             border: 1px solid rgba(255, 255, 255, 0.2);
-            transition: transform 0.3s ease, box-shadow 0.3s ease;
-        }
-        .register-card:hover {
-            transform: translateY(-5px);
-            box-shadow: 0 35px 70px rgba(10, 76, 58, 0.3);
         }
         .register-card .card-header {
             text-align: center;
@@ -428,7 +431,6 @@ if ($_SERVER["REQUEST_METHOD"] === "POST" && isset($_POST['action'])) {
             border-radius: 14px;
             font-family: 'Kanit', sans-serif;
             font-size: 0.95rem;
-            transition: all 0.3s ease;
             background: #f8fbfa;
             color: #1a3a3a;
         }
@@ -550,20 +552,15 @@ if ($_SERVER["REQUEST_METHOD"] === "POST" && isset($_POST['action'])) {
             font-size: 1.1rem;
             font-weight: 700;
             cursor: pointer;
-            transition: all 0.3s ease;
-            box-shadow: 0 4px 16px rgba(10, 76, 58, 0.25);
+            transition: filter .15s ease;
             display: flex;
             align-items: center;
             justify-content: center;
             gap: 10px;
             margin-top: 0.5rem;
         }
-        .btn-register:hover {
-            transform: translateY(-3px);
-            box-shadow: 0 8px 30px rgba(10, 76, 58, 0.35);
-            background: linear-gradient(135deg, #0a5a42, #1a8a62);
-        }
-        .btn-register:active { transform: translateY(0); }
+        .btn-register:hover { filter: brightness(1.05); }
+        .btn-register:disabled { opacity: .7; cursor: progress; }
         .register-footer {
             margin-top: 1.5rem;
             padding-top: 1.5rem;
@@ -953,6 +950,20 @@ if ($_SERVER["REQUEST_METHOD"] === "POST" && isset($_POST['action'])) {
     if (passwordField.value) {
         validatePassword(passwordField.value);
     }
+
+    // ===== สถานะกำลังส่งฟอร์ม (ลดอาการเหมือนค้าง/กดซ้ำ) =====
+    ['staffForm', 'citizenForm'].forEach(function (fid) {
+        var f = document.getElementById(fid);
+        if (!f) return;
+        f.addEventListener('submit', function () {
+            var btn = f.querySelector('button[type="submit"]');
+            if (btn && !btn.disabled) {
+                btn.disabled = true;
+                btn.dataset.orig = btn.innerHTML;
+                btn.innerHTML = '<i class="fas fa-spinner fa-spin" aria-hidden="true"></i> กำลังดำเนินการ…';
+            }
+        });
+    });
 
     // ===== Form Validation =====
     document.getElementById('staffForm').addEventListener('submit', function(e) {

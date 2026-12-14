@@ -756,7 +756,7 @@ $awaiting_2fa = !empty($_SESSION['awaiting_2fa']);
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Kanit:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Kanit:wght@400;600;700&display=swap" rel="stylesheet">
     <style nonce="<?= e($csp_nonce) ?>">
         :root {
             --green-900:#0a4c3a; --green-700:#1a7a5a; --green-500:#2a9a7a; --gold:#f6c445;
@@ -782,10 +782,8 @@ $awaiting_2fa = !empty($_SESSION['awaiting_2fa']);
         /* ---- hero ---- */
         .hero-left { flex:1; min-width:300px; max-width:500px; padding:2rem; color:#fff; }
         .brand-icon { display:inline-flex; align-items:center; justify-content:center; width:80px; height:80px; margin-bottom:1.5rem;
-            background:rgba(255,255,255,.15); border-radius:24px; box-shadow:0 8px 32px rgba(0,0,0,.15); color:var(--gold); font-size:2.8rem;
-            animation:float 6s ease-in-out infinite; }
-        @keyframes float { 0%,100%{transform:translateY(0)} 50%{transform:translateY(-12px)} }
-        .hero-left h1 { font-size:2.4rem; font-weight:700; margin-bottom:.5rem; text-shadow:0 2px 20px rgba(0,0,0,.2); }
+            background:rgba(255,255,255,.15); border-radius:24px; color:var(--gold); font-size:2.8rem; }
+        .hero-left h1 { font-size:2.4rem; font-weight:700; margin-bottom:.5rem; }
         .org-name { font-size:1.3rem; font-weight:600; color:var(--gold); margin-bottom:.5rem; }
         .sub-title { font-size:1.05rem; opacity:.9; margin-bottom:1.5rem; }
         .hero-stats { display:flex; flex-direction:column; gap:1rem; }
@@ -796,7 +794,7 @@ $awaiting_2fa = !empty($_SESSION['awaiting_2fa']);
         .hero-social { margin-top:2rem; display:flex; gap:1rem; justify-content:center; opacity:.6; font-size:1.5rem; }
 
         /* ---- card ---- */
-        .login-card { flex:1; min-width:320px; max-width:440px; background:#fff; border-radius:1.75rem; padding:2.25rem 2rem; box-shadow:0 25px 60px rgba(10,76,58,.28); }
+        .login-card { flex:1; min-width:320px; max-width:440px; background:#fff; border-radius:1.75rem; padding:2.25rem 2rem; box-shadow:0 8px 24px rgba(10,76,58,.18); }
         .card-header { text-align:center; margin-bottom:1.75rem; }
         .icon-wrap { display:inline-flex; align-items:center; justify-content:center; width:68px; height:68px; margin-bottom:.9rem; border-radius:18px; color:#fff; font-size:2rem; background:linear-gradient(135deg,var(--green-900),var(--green-700)); }
         .card-header h2 { font-size:1.6rem; font-weight:600; color:var(--green-900); line-height:1.3; }
@@ -812,7 +810,7 @@ $awaiting_2fa = !empty($_SESSION['awaiting_2fa']);
 
         .input-group { position:relative; margin-bottom:1rem; }
         .input-icon { position:absolute; left:1rem; top:50%; transform:translateY(-50%); color:#8aae9e; font-size:1rem; pointer-events:none; }
-        .input-field { width:100%; padding:.8rem 1rem .8rem 2.8rem; border:2px solid var(--line); border-radius:14px; font-family:inherit; font-size:1rem; background:var(--surface); color:var(--ink); transition:border-color .2s, box-shadow .2s; }
+        .input-field { width:100%; padding:.8rem 1rem .8rem 2.8rem; border:2px solid var(--line); border-radius:14px; font-family:inherit; font-size:1rem; background:var(--surface); color:var(--ink); }
         .input-field:focus { outline:none; border-color:var(--green-700); background:#fff; box-shadow:0 0 0 4px rgba(26,122,90,.14); }
         .input-field:focus + .input-icon { color:var(--green-700); }
         .input-field::placeholder { color:#94aaa0; }
@@ -824,13 +822,13 @@ $awaiting_2fa = !empty($_SESSION['awaiting_2fa']);
         .otp-input { text-align:center; font-size:1.5rem; letter-spacing:.5rem; padding-left:1rem; }
         .otp-input::placeholder { letter-spacing:normal; font-size:1rem; }
 
-        .btn-login { width:100%; padding:.9rem; border:0; border-radius:14px; background:linear-gradient(135deg,var(--green-900),var(--green-700)); color:#fff; font-family:inherit; font-size:1.05rem; font-weight:600; cursor:pointer; transition:transform .15s, box-shadow .15s; display:flex; align-items:center; justify-content:center; gap:10px; }
-        .btn-login:hover { transform:translateY(-2px); box-shadow:0 8px 28px rgba(10,76,58,.3); }
+        .btn-login { width:100%; padding:.9rem; border:0; border-radius:14px; background:linear-gradient(135deg,var(--green-900),var(--green-700)); color:#fff; font-family:inherit; font-size:1.05rem; font-weight:600; cursor:pointer; display:flex; align-items:center; justify-content:center; gap:10px; }
+        .btn-login:hover { filter:brightness(1.04); }
         .btn-login:disabled { opacity:.7; cursor:progress; transform:none; box-shadow:none; }
         .btn-login:focus-visible, .btn-back-home:focus-visible, .role-btn:focus-visible, .password-toggle:focus-visible, .register-link:focus-visible { outline:3px solid #8fd3b8; outline-offset:2px; }
         .btn-cancel { margin:.9rem auto 0; display:flex; }
-        .btn-reset-2fa { width:100%; padding:.9rem; border:0; border-radius:14px; background:linear-gradient(135deg,#c53030,#e25555); color:#fff; font-family:inherit; font-size:1rem; font-weight:600; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; gap:10px; margin-top:.9rem; transition:transform .15s, box-shadow .15s; }
-        .btn-reset-2fa:hover { transform:translateY(-2px); box-shadow:0 8px 28px rgba(197,48,48,.3); }
+        .btn-reset-2fa { width:100%; padding:.9rem; border:0; border-radius:14px; background:linear-gradient(135deg,#c53030,#e25555); color:#fff; font-family:inherit; font-size:1rem; font-weight:600; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; gap:10px; margin-top:.9rem; }
+        .btn-reset-2fa:hover { filter:brightness(1.05); }
         .btn-reset-2fa:focus-visible { outline:3px solid #fda4af; outline-offset:2px; }
 
         .alert-error { background:var(--danger-bg); border:1px solid var(--danger-line); border-radius:12px; padding:.8rem 1rem; margin-bottom:1rem; color:var(--danger); font-size:.92rem; display:flex; gap:.6rem; align-items:flex-start; }
@@ -847,9 +845,10 @@ $awaiting_2fa = !empty($_SESSION['awaiting_2fa']);
 
         @media (max-width:768px) {
             .login-wrapper { flex-direction:column; }
-            .hero-left { max-width:100%; text-align:center; padding:1rem; }
-            .brand-icon { margin:0 auto 1rem; }
+            .hero-left { max-width:100%; text-align:center; padding:.75rem 1rem; }
+            .brand-icon { margin:0 auto .75rem; animation:none; }
             .hero-left h1 { font-size:1.9rem; }
+            .hero-stats, .hero-social { display:none; }
             .stat-item { text-align:left; }
             .login-card { max-width:100%; padding:1.75rem 1.25rem; }
         }
@@ -860,7 +859,7 @@ $awaiting_2fa = !empty($_SESSION['awaiting_2fa']);
             .role-btn { font-size:.85rem; }
             .login-card { padding:1.5rem 1rem; border-radius:1.4rem; }
         }
-        @media (prefers-reduced-motion:reduce) { .brand-icon { animation:none; } .btn-login { transition:none; } .btn-login:hover { transform:none; } }
+        @media (prefers-reduced-motion:reduce) { .role-btn { transition:none; } }
     </style>
 </head>
 <body>
@@ -1099,6 +1098,20 @@ $awaiting_2fa = !empty($_SESSION['awaiting_2fa']);
             }
         });
     }
+
+    /* ---------- สถานะกำลังดำเนินการ: ปิดปุ่ม+เปลี่ยนข้อความทันทีเมื่อส่งฟอร์ม (ลดอาการเหมือนค้าง/กดซ้ำ) ---------- */
+    ['loginForm','form2fa','formReset2fa'].forEach(function (fid) {
+        var f = $(fid);
+        if (!f) return;
+        f.addEventListener('submit', function () {
+            var btn = f.querySelector('button[type="submit"]');
+            if (btn && !btn.disabled) {
+                btn.disabled = true;
+                btn.dataset.orig = btn.innerHTML;
+                btn.innerHTML = '<i class="fas fa-spinner fa-spin" aria-hidden="true"></i> กำลังดำเนินการ…';
+            }
+        });
+    });
 
     /* ---------- ช่อง OTP: เฉพาะตัวเลข, ส่งอัตโนมัติเมื่อครบ 6 หลัก (ครั้งเดียว) ---------- */
     var otp = $('otp_code'), form2fa = $('form2fa');

@@ -938,7 +938,7 @@ $centralAuthUrl = defined('CENTRAL_AUTH_URL') ? (string)CENTRAL_AUTH_URL : 'http
         .login-wrapper { position:relative; z-index:1; width:100%; max-width:1200px; display:flex; align-items:center; justify-content:center; gap:2rem; flex-wrap:wrap; }
 
         /* ---- hero ---- */
-        .hero-left { flex:1; min-width:300px; max-width:500px; padding:2rem; color:#fff; }
+        .hero-left { flex:1 1 auto; max-width:500px; padding:2rem; color:#fff; min-width:0; }
         .brand-icon { display:inline-flex; align-items:center; justify-content:center; width:80px; height:80px; margin-bottom:1.5rem;
             background:rgba(255,255,255,.15); border-radius:24px; color:var(--gold); font-size:2.8rem; }
         .hero-left h1 { font-size:2.4rem; font-weight:700; margin-bottom:.5rem; }
@@ -952,7 +952,7 @@ $centralAuthUrl = defined('CENTRAL_AUTH_URL') ? (string)CENTRAL_AUTH_URL : 'http
         .hero-social { margin-top:2rem; display:flex; gap:1rem; justify-content:center; opacity:.6; font-size:1.5rem; }
 
         /* ---- card ---- */
-        .login-card { flex:1; min-width:320px; max-width:440px; background:#fff; border-radius:1.75rem; padding:2.25rem 2rem; box-shadow:0 8px 24px rgba(10,76,58,.18); }
+        .login-card { flex:1 1 auto; max-width:440px; min-width:0; background:#fff; border-radius:1.75rem; padding:2.25rem 2rem; box-shadow:0 8px 24px rgba(10,76,58,.18); }
         .card-header { text-align:center; margin-bottom:1.75rem; }
         .icon-wrap { display:inline-flex; align-items:center; justify-content:center; width:68px; height:68px; margin-bottom:.9rem; border-radius:18px; color:#fff; font-size:2rem; background:linear-gradient(135deg,var(--green-900),var(--green-700)); }
         .card-header h2 { font-size:1.6rem; font-weight:600; color:var(--green-900); line-height:1.3; }
@@ -1002,20 +1002,17 @@ $centralAuthUrl = defined('CENTRAL_AUTH_URL') ? (string)CENTRAL_AUTH_URL : 'http
         .footer-note i { color:var(--green-700); }
 
         @media (max-width:768px) {
-            .login-wrapper { flex-direction:column; }
-            .hero-left { max-width:100%; text-align:center; padding:.75rem 1rem; }
-            .brand-icon { margin:0 auto .75rem; animation:none; }
-            .hero-left h1 { font-size:1.9rem; }
-            .hero-stats, .hero-social { display:none; }
-            .stat-item { text-align:left; }
-            .login-card { max-width:100%; padding:1.75rem 1.25rem; }
-        }
-        @media (max-width:480px) {
-            .hero-left h1 { font-size:1.6rem; }
-            .stat-text .number { font-size:1.3rem; }
-            .card-header h2 { font-size:1.4rem; }
-            .role-btn { font-size:.85rem; }
-            .login-card { padding:1.5rem 1rem; border-radius:1.4rem; }
+            body { display:block; padding:.75rem; }
+            body::before { display:none; }
+            .login-wrapper { display:block; width:min(100%, 440px) !important; max-width:min(440px, calc(100vw - 24px)) !important; margin:0 auto; }
+            /* มือถือ/จอแคบ: การ์ดเดียวกลางจอ ไม่ซ้อนแผงตกแต่ง */
+            .hero-left { display:none; }
+            .login-card { display:block; flex:none !important; width:100% !important; max-width:100% !important; min-width:0 !important; box-sizing:border-box !important; padding:1.5rem 1.25rem; border-radius:1.4rem; box-shadow:none; }
+            .card-header h2 { font-size:1.45rem; overflow-wrap:anywhere; }
+            .card-header p { overflow-wrap:anywhere; }
+            .role-btn { font-size:.9rem; min-width:0; }
+            .login-footer .footer-links { gap:.75rem; flex-wrap:wrap; }
+            .footer-note { overflow-wrap:anywhere; }
         }
         @media (prefers-reduced-motion:reduce) { .role-btn { transition:none; } }
     </style>

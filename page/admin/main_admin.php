@@ -1,13 +1,26 @@
 <?php
+// ตั้งค่า session cookie ให้ตรงกับ login.php (อายุ 7200 วินาที, HttpOnly, SameSite=Lax, Secure เมื่อเป็น HTTPS)
+$isHttps = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
+        || (($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https');
+ini_set('session.use_strict_mode', '1');
+ini_set('session.use_only_cookies', '1');
+ini_set('session.gc_maxlifetime', '7200');
+session_set_cookie_params([
+    'lifetime' => 7200,
+    'path'     => '/',
+    'secure'   => $isHttps,
+    'httponly' => true,
+    'samesite' => 'Lax',
+]);
 session_start();
 
 if (!isset($_SESSION['logged_in']) || $_SESSION['logged_in'] !== true) {
-    header('Location: ../../login.php?return=' . urlencode($_SERVER['REQUEST_URI']));
+    header('Location: ../../login.php?return=' . urlencode($_SERVER['REQUEST_URI'] ?? 'main_admin.php'));
     exit;
 }
 $allowed_roles = ['admin', 'administrator'];
-if (!isset($_SESSION['user_role']) || !in_array($_SESSION['user_role'], $allowed_roles)) {
-    header('Location: ../index.php');
+if (!isset($_SESSION['user_role']) || !in_array($_SESSION['user_role'], $allowed_roles, true)) {
+    header('Location: ../../index.php');
     exit;
 }
 
@@ -15,8 +28,58 @@ require_once '../../config/config.php';
 require_once '../../config/db.php';
 $pdo = getDBConnection();
 
+// CSRF token (สำหรับฟอร์มตั้งค่าเว็บไซต์)
+if (empty($_SESSION['csrf_token'])) {
+    $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
+}
+
+// Flash message แบบ Post/Redirect/Get (แสดงครั้งเดียวหลังบันทึก/ผิดพลาด)
 $message = '';
 $message_type = '';
+if (!empty($_SESSION['flash_success'])) {
+    $message = (string)$_SESSION['flash_success'];
+    $message_type = 'success';
+    unset($_SESSION['flash_success']);
+} elseif (!empty($_SESSION['flash_error'])) {
+    $message = (string)$_SESSION['flash_error'];
+    $message_type = 'error';
+    unset($_SESSION['flash_error']);
+}
+
+// ============================================================
+// ค่าตั้งค่าเว็บไซต์ (บันทึกถาวรในตาราง settings กลุ่ม 'site')
+// ============================================================
+$siteSettingsDefaults = [
+    'site_name'        => 'สำนักงานสาธารณสุขอำเภอเทพา',
+    'site_description' => '',
+    'site_logo'        => 'img/logo.jpg',
+    'contact_email'    => 'admin@thephadho.moph.go.th',
+    'contact_phone'    => '(074) 376-296',
+    'address'          => 'เลขที่ 190 ถ.เกษตรขันต์ อ.เทพา จ.สงขลา 90150',
+    'footer_text'      => '© 2568 สำนักงานสาธารณสุขอำเภอเทพา | ออกแบบและพัฒนาเพื่อชุมชนสุขภาพดี',
+];
+$siteSettings = $siteSettingsDefaults;
+try {
+    $pdo->exec("CREATE TABLE IF NOT EXISTS settings (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        setting_key VARCHAR(100) NOT NULL UNIQUE,
+        setting_value TEXT,
+        setting_group VARCHAR(50) DEFAULT 'general',
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        INDEX idx_setting_key (setting_key),
+        INDEX idx_setting_group (setting_group)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+    $stmt = $pdo->prepare("SELECT setting_key, setting_value FROM settings WHERE setting_group = 'site'");
+    $stmt->execute();
+    foreach ($stmt->fetchAll(PDO::FETCH_KEY_PAIR) as $k => $v) {
+        if (array_key_exists($k, $siteSettings)) {
+            $siteSettings[$k] = (string)$v;
+        }
+    }
+} catch (PDOException $e) {
+    error_log('Load site settings error: ' . $e->getMessage());
+}
 
 // ============================================================
 // ดึงข้อมูลสถิติภาพ
@@ -34,18 +97,60 @@ try {
 }
 
 // ============================================================
-// บันทึกการตั้งค่า
+// บันทึกการตั้งค่าเว็บไซต์ (CSRF + ตรวจข้อมูล + บันทึกลง DB + PRG)
 // ============================================================
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_settings'])) {
-    $_SESSION['site_name']        = trim($_POST['site_name'] ?? 'สำนักงานสาธารณสุขอำเภอเทพา');
-    $_SESSION['site_description'] = trim($_POST['site_description'] ?? '');
-    $_SESSION['site_logo']        = trim($_POST['site_logo'] ?? 'img/logo.jpg');
-    $_SESSION['contact_email']    = trim($_POST['contact_email'] ?? '');
-    $_SESSION['contact_phone']    = trim($_POST['contact_phone'] ?? '');
-    $_SESSION['address']          = trim($_POST['address'] ?? '');
-    $_SESSION['footer_text']      = trim($_POST['footer_text'] ?? '');
-    $message = 'บันทึกการตั้งค่าเรียบร้อยแล้ว';
-    $message_type = 'success';
+if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && isset($_POST['save_settings'])) {
+    $csrfPost = $_POST['csrf_token'] ?? '';
+    if (!is_string($csrfPost) || !hash_equals((string)($_SESSION['csrf_token'] ?? ''), $csrfPost)) {
+        $_SESSION['flash_error'] = 'คำขอไม่ถูกต้องหรือหมดอายุ กรุณาโหลดหน้านี้ใหม่อีกครั้ง';
+        header('Location: main_admin.php#settings');
+        exit;
+    }
+
+    $siteSettings['site_name']        = mb_substr(trim((string)($_POST['site_name'] ?? '')), 0, 150, 'UTF-8');
+    $siteSettings['site_description'] = mb_substr(trim((string)($_POST['site_description'] ?? '')), 0, 160, 'UTF-8');
+    $siteSettings['site_logo']        = mb_substr(trim((string)($_POST['site_logo'] ?? '')), 0, 500, 'UTF-8');
+    $siteSettings['contact_email']    = mb_substr(trim((string)($_POST['contact_email'] ?? '')), 0, 190, 'UTF-8');
+    $siteSettings['contact_phone']    = mb_substr(trim((string)($_POST['contact_phone'] ?? '')), 0, 80, 'UTF-8');
+    $siteSettings['address']          = mb_substr(trim((string)($_POST['address'] ?? '')), 0, 2000, 'UTF-8');
+    $siteSettings['footer_text']      = mb_substr(trim((string)($_POST['footer_text'] ?? '')), 0, 500, 'UTF-8');
+
+    $validateError = '';
+    if ($siteSettings['site_name'] === '') {
+        $validateError = 'กรุณากรอกชื่อเว็บไซต์';
+    } elseif ($siteSettings['contact_email'] !== '' && !filter_var($siteSettings['contact_email'], FILTER_VALIDATE_EMAIL)) {
+        $validateError = 'รูปแบบอีเมลติดต่อไม่ถูกต้อง';
+    }
+
+    if ($validateError !== '') {
+        $_SESSION['flash_error'] = $validateError;
+        header('Location: main_admin.php#settings');
+        exit;
+    }
+
+    try {
+        $upsert = $pdo->prepare(
+            "INSERT INTO settings (setting_key, setting_value, setting_group)
+             VALUES (:k, :v, 'site')
+             ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value), setting_group = VALUES(setting_group), updated_at = NOW()"
+        );
+        foreach ($siteSettings as $k => $v) {
+            $upsert->execute(['k' => $k, 'v' => $v]);
+        }
+        // อัปเดต session ให้ตรงกับค่าที่บันทึก (เผื่อจุดอื่นในหน้านี้อ่านต่อ)
+        foreach ($siteSettings as $k => $v) {
+            $_SESSION[$k] = $v;
+        }
+        $_SESSION['flash_success'] = 'บันทึกการตั้งค่าเรียบร้อยแล้ว';
+    } catch (PDOException $e) {
+        error_log('Save site settings error: ' . $e->getMessage());
+        $_SESSION['flash_error'] = 'บันทึกการตั้งค่าไม่สำเร็จ กรุณาลองใหม่อีกครั้ง';
+    }
+
+    // หมุน CSRF token ทุกครั้งหลังบันทึก และ redirect กันส่งซ้ำเมื่อรีเฟรช (PRG)
+    $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
+    header('Location: main_admin.php#settings');
+    exit;
 }
 
 // ============================================================
@@ -118,8 +223,14 @@ try {
     $categoryStats = [];
 }
 
-// ผู้ใช้
-$totalUsers = 12;
+// ผู้ใช้ (นับจากฐานข้อมูลจริง แทนค่าตายตัวเดิม)
+$totalUsers = 0;
+try {
+    $totalUsers = (int)$pdo->query("SELECT COUNT(*) FROM users")->fetchColumn();
+} catch (PDOException $e) {
+    error_log('Count users error: ' . $e->getMessage());
+    $totalUsers = 0;
+}
 
 // พื้นที่จัดเก็บ (upload folders)
 $uploadDirs = ['uploads/documents/', 'img/events/', 'img/news/', 'uploads/images/'];
@@ -140,7 +251,7 @@ foreach ($uploadDirs as $dir) {
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>แดชบอร์ด - สำนักงานสาธารณสุขอำเภอเทพา</title>
-    <base href="<?php echo BASE_HREF; ?>">
+    <base href="<?php echo htmlspecialchars((string)BASE_HREF, ENT_QUOTES, 'UTF-8'); ?>">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Kanit:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet">
@@ -513,8 +624,6 @@ foreach ($uploadDirs as $dir) {
                 
                 <li class="menu-label"><i class="fas fa-users"></i> ระบบ</li>
                 <li><a href="<?php echo BASE_PATH; ?>/page/admin/admin_user.php"><i class="fas fa-users-cog"></i> จัดการผู้ใช้</a></li>
-                <li><a href="<?php echo BASE_PATH; ?>/page/admin/admin_user_setup.php"><i class="fas fa-sliders-h"></i> ตั้งค่าระบบผู้ใช้</a></li>
-                <li><a href="#"><i class="fas fa-chart-bar"></i> รายงาน</a></li>
             </ul>
             <div class="sidebar-footer">
                 <a href="<?php echo BASE_PATH; ?>/logout.php"><i class="fas fa-sign-out-alt"></i> ออกจากระบบ</a>
@@ -748,7 +857,7 @@ foreach ($uploadDirs as $dir) {
                             <div class="info-item"><strong>เวลาเซิร์ฟเวอร์</strong> <span><?php echo date('d/m/Y H:i:s'); ?></span></div>
                             <div class="info-item"><strong>ผู้ใช้ปัจจุบัน</strong> <span><?php echo htmlspecialchars($_SESSION['user_name'] ?? '-', ENT_QUOTES, 'UTF-8'); ?></span></div>
                             <div class="info-item"><strong>บทบาท</strong> <span><?php echo htmlspecialchars($_SESSION['user_role'] ?? '-', ENT_QUOTES, 'UTF-8'); ?></span></div>
-                            <div class="info-item"><strong>ฐานข้อมูล</strong> <span><?php echo DB_NAME; ?></span></div>
+                            <div class="info-item"><strong>ฐานข้อมูล</strong> <span><?php echo htmlspecialchars((string)DB_NAME, ENT_QUOTES, 'UTF-8'); ?></span></div>
                             <div class="info-item"><strong>พื้นที่จัดเก็บ</strong> <span><?php echo round($totalStorage / 1048576, 1); ?> MB</span></div>
                         </div>
                     </div>
@@ -761,38 +870,40 @@ foreach ($uploadDirs as $dir) {
                     <h3><i class="fas fa-globe"></i> ตั้งค่าเว็บไซต์</h3>
                     <span class="text-muted">แก้ไขข้อมูลทั่วไปของเว็บไซต์</span>
                 </div>
-                <form method="POST" action="#settings">
+                <form method="POST" action="main_admin.php#settings" id="siteSettingsForm">
+                    <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars((string)($_SESSION['csrf_token'] ?? ''), ENT_QUOTES, 'UTF-8'); ?>">
                     <div class="form-row">
                         <div class="form-group">
                             <label for="site_name">ชื่อเว็บไซต์</label>
-                            <input type="text" id="site_name" name="site_name" value="<?php echo htmlspecialchars($_SESSION['site_name'] ?? 'สำนักงานสาธารณสุขอำเภอเทพา', ENT_QUOTES, 'UTF-8'); ?>">
+                            <input type="text" id="site_name" name="site_name" maxlength="150" required value="<?php echo htmlspecialchars($siteSettings['site_name'], ENT_QUOTES, 'UTF-8'); ?>">
                         </div>
                         <div class="form-group">
                             <label for="site_logo">URL โลโก้</label>
-                            <input type="text" id="site_logo" name="site_logo" value="<?php echo htmlspecialchars($_SESSION['site_logo'] ?? 'img/logo.jpg', ENT_QUOTES, 'UTF-8'); ?>">
+                            <input type="text" id="site_logo" name="site_logo" maxlength="500" value="<?php echo htmlspecialchars($siteSettings['site_logo'], ENT_QUOTES, 'UTF-8'); ?>">
                         </div>
                     </div>
                     <div class="form-group">
                         <label for="site_description">คำอธิบายเว็บไซต์ (SEO)</label>
-                        <textarea id="site_description" name="site_description" rows="2"><?php echo htmlspecialchars($_SESSION['site_description'] ?? '', ENT_QUOTES, 'UTF-8'); ?></textarea>
+                        <textarea id="site_description" name="site_description" rows="2" maxlength="160"><?php echo htmlspecialchars($siteSettings['site_description'], ENT_QUOTES, 'UTF-8'); ?></textarea>
                     </div>
                     <div class="form-row">
                         <div class="form-group">
                             <label for="contact_email">อีเมลติดต่อ</label>
-                            <input type="email" id="contact_email" name="contact_email" value="<?php echo htmlspecialchars($_SESSION['contact_email'] ?? 'admin@thephadho.moph.go.th', ENT_QUOTES, 'UTF-8'); ?>">
+                            <input type="email" id="contact_email" name="contact_email" maxlength="190" value="<?php echo htmlspecialchars($siteSettings['contact_email'], ENT_QUOTES, 'UTF-8'); ?>">
                         </div>
                         <div class="form-group">
                             <label for="contact_phone">เบอร์โทรศัพท์</label>
-                            <input type="text" id="contact_phone" name="contact_phone" value="<?php echo htmlspecialchars($_SESSION['contact_phone'] ?? '(074) 376-296', ENT_QUOTES, 'UTF-8'); ?>">
+                            <input type="text" id="contact_phone" name="contact_phone" maxlength="80" value="<?php echo htmlspecialchars($siteSettings['contact_phone'], ENT_QUOTES, 'UTF-8'); ?>">
                         </div>
                     </div>
                     <div class="form-group">
                         <label for="address">ที่อยู่</label>
-                        <textarea id="address" name="address" rows="2"><?php echo htmlspecialchars($_SESSION['address'] ?? 'เลขที่ 190 ถ.เกษตรขันต์ อ.เทพา จ.สงขลา 90150', ENT_QUOTES, 'UTF-8'); ?></textarea>
+                        <textarea id="address" name="address" rows="2" maxlength="2000"><?php echo htmlspecialchars($siteSettings['address'], ENT_QUOTES, 'UTF-8'); ?></textarea>
                     </div>
                     <div class="form-group">
                         <label for="footer_text">ข้อความส่วนท้าย (Footer)</label>
-                        <input type="text" id="footer_text" name="footer_text" value="<?php echo htmlspecialchars($_SESSION['footer_text'] ?? '&copy; 2568 สำนักงานสาธารณสุขอำเภอเทพา | ออกแบบและพัฒนาเพื่อชุมชนสุขภาพดี', ENT_QUOTES, 'UTF-8'); ?>">
+                        <input type="text" id="footer_text" name="footer_text" maxlength="500" value="<?php echo htmlspecialchars($siteSettings['footer_text'], ENT_QUOTES, 'UTF-8'); ?>">
+                        <small class="text-muted">บันทึกถาวรในฐานข้อมูล (ตาราง settings กลุ่ม site) — หน้าเว็บสาธารณะยังไม่อ่านค่าชุดนี้ไปแสดงโดยตรง</small>
                     </div>
                     <div class="form-actions" style="display:flex; gap:12px; flex-wrap:wrap;">
                         <button type="submit" name="save_settings" class="btn btn-primary"><i class="fas fa-save"></i> บันทึกการตั้งค่า</button>

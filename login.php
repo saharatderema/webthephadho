@@ -906,6 +906,7 @@ $awaiting_2fa = !empty($_SESSION['awaiting_2fa']);
             <div class="icon-wrap" aria-hidden="true"><i class="fas fa-shield-alt"></i></div>
             <h2>ยืนยันตัวตน 2 ขั้นตอน</h2>
             <p>กรอกรหัส 6 หลักจากแอป Google / Microsoft Authenticator รหัสนี้ต้องยืนยันภายใน 5 นาที</p>
+            <p class="field-hint"><i class="fas fa-qrcode" aria-hidden="true"></i> บัญชีนี้เปิดใช้ 2FA อยู่แล้ว จึงไม่มี QR ให้สแกนในหน้านี้เพื่อความปลอดภัย — เปิดแอป Authenticator แล้วกรอกรหัส 6 หลักปัจจุบันจากบัญชี <strong>SOH-Tea-Na-Admin</strong> ของคุณ (หากยังไม่ได้ผูกแอป ให้ล็อกอินด้วยบัญชีที่ยังไม่มี 2FA เพื่อรับ QR ตั้งค่าครั้งแรก)</p>
         </div>
 
         <?php if ($error !== ''): ?>

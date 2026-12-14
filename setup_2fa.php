@@ -360,7 +360,8 @@ $state = $has_2fa ? 'enabled' : ($success !== '' ? 'disabled' : 'setup');
             display:inline-flex; align-items:center; justify-content:center; width:300px; max-width:100%;
             aspect-ratio:1/1; background:#fff; border:2px solid var(--line); border-radius:16px; padding:14px;
         }
-        .qr-frame canvas { width:100%; height:100%; image-rendering:pixelated; display:block; }
+        .qr-frame canvas,
+        .qr-frame img.qr-image { width:100%; height:100%; image-rendering:pixelated; display:block; }
         .qr-fallback { color:var(--danger); font-size:.85rem; padding:.5rem; }
         .hidden { display:none !important; }
 
@@ -488,6 +489,7 @@ $state = $has_2fa ? 'enabled' : ($success !== '' ? 'disabled' : 'setup');
 
     <section class="panel" aria-label="QR Code สำหรับตั้งค่า 2FA">
         <div class="qr-frame" id="qrFrame" data-uri="<?= e($otpauth_uri) ?>">
+            <img class="qr-image hidden" id="qrImage" alt="QR Code สำหรับตั้งค่า 2FA ให้สแกนด้วย Google Authenticator">
             <canvas id="qrCanvas" role="img" aria-label="QR Code สำหรับตั้งค่า 2FA"></canvas>
             <p class="qr-fallback hidden" id="qrError">สร้าง QR Code ไม่สำเร็จ กรุณากรอกรหัสลับด้านล่างด้วยตนเอง</p>
         </div>
@@ -595,11 +597,21 @@ document.addEventListener('DOMContentLoaded', function () {
        แล้วลองโหลดซ้ำจากพาธสัมบูรณ์ของเว็บรูทให้อัตโนมัติ */
     var frame  = document.getElementById('qrFrame');
     var canvas = document.getElementById('qrCanvas');
+    var qrImg  = document.getElementById('qrImage');
     if (frame && canvas) {
         var showError = function () {
             canvas.classList.add('hidden');
+            if (qrImg) qrImg.classList.add('hidden');
             var errEl = document.getElementById('qrError');
             if (errEl) errEl.classList.remove('hidden');
+        };
+        var showQrImage = function () {
+            // หลังวาด canvas เสร็จ สำเนาภาพเป็น <img> (data-URI PNG) ให้ผู้ใช้เห็นเป็น "รูป QR" ชัดเจน
+            // (ใช้ canvas.toDataURL มาตรฐานแทน createDataURL ของไลบรารี ซึ่งต้องพึ่ง canvas ภายในไลบรารีเอง)
+            if (typeof canvas.toDataURL !== 'function') throw new Error('toDataURL unavailable');
+            qrImg.src = canvas.toDataURL('image/png');
+            qrImg.classList.remove('hidden');
+            canvas.classList.add('hidden');        // ใช้รูปเป็นหลัก, canvas สำรองไว้เท่านั้น
         };
         var drawQr = function () {
             var qr = qrcode(0, 'M');
@@ -619,6 +631,11 @@ document.addEventListener('DOMContentLoaded', function () {
                 for (var c = 0; c < count; c++) {
                     if (qr.isDark(r, c)) ctx.fillRect((c + quiet) * scale, (r + quiet) * scale, scale, scale);
                 }
+            }
+
+            // แปลงภาพเป็นรูป <img> ให้เห็นชัด (ถ้าไม่ได้ให้คง canvas ไว้ตามเดิม ไม่ต้องถือว่าผิดพลาด)
+            if (qrImg) {
+                try { showQrImage(); } catch (e) { /* คงแสดง canvas สำรองไว้ */ }
             }
         };
         var waitForQrLib = function (attemptsLeft, retried) {

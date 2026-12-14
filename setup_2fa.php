@@ -59,9 +59,9 @@ require_once __DIR__ . '/config/db.php';
 require_once __DIR__ . '/otp_auth.php';
 
 /* ไลบรารีสร้าง QR เก็บไว้ในเซิร์ฟเวอร์เอง (assets/js/qrcode.min.js)
-   ต้องกำหนดหลังโหลด config เพราะต้องใช้ค่า BASE_PATH ที่ถูกต้อง
-   (กรณีเว็บไม่ได้อยู่ที่ domain root) และไม่โหลดจาก CDN ภายนอก */
-$QR_LIB_URL = (defined('BASE_PATH') ? BASE_PATH : '') . '/assets/js/qrcode.min.js';
+   ใช้พาธสัมพัทธ์จากโฟลเดอร์ของไฟล์นี้ (เว็บรูท) เพื่อให้ใช้ได้ทั้ง localhost
+   (/thephadho/assets/...) และโฮสต์จริง (/assets/...) และไม่พึ่ง CDN ภายนอก */
+$QR_LIB_URL = 'assets/js/qrcode.min.js';
 
 $pdo = getDBConnection();
 
@@ -533,7 +533,8 @@ $state = $has_2fa ? 'enabled' : ($success !== '' ? 'disabled' : 'setup');
 
 <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11/dist/sweetalert2.min.js" defer></script>
 <?php if ($state === 'setup'): ?>
-<script src="<?= e($QR_LIB_URL) ?>" defer></script>
+<!-- โหลดไลบรารี QR แบบปกติ (ห้าม defer) และวางไว้ก่อนสคริปต์วาด QR เพื่อให้ตัวแปร qrcode พร้อมใช้แน่นอน -->
+<script src="<?= e($QR_LIB_URL) ?>"></script>
 <?php endif; ?>
 
 <script nonce="<?= e($csp_nonce) ?>">
@@ -589,9 +590,9 @@ document.addEventListener('DOMContentLoaded', function () {
     }
 
     /* ---------- QR Code (สร้างในเบราว์เซอร์ ไม่ส่งข้อมูลออกนอกระบบ) ----------
-       ไลบรารีโหลดแบบ defer จึงอาจยังไม่พร้อมตอน DOMContentLoaded
-       โค้ดส่วนนี้จึง "รอ" จนกว่าตัวแปร qrcode จะพร้อม (สูงสุด ~5 วินาที)
-       หากพาธแรกไม่ติด จะลองโหลดซ้ำจากพาธสัมบูรณ์ของเว็บรูทให้อัตโนมัติ */
+       ไลบรารีถูกโหลดแบบปกติ (ไม่มี defer) ไว้ก่อนสคริปต์นี้ จึงควรพร้อมทันที
+       ถ้ายังไม่พร้อม (แคช/เครือข่าย) โค้ดจะรอสูงสุด ~5 วินาที
+       แล้วลองโหลดซ้ำจากพาธสัมบูรณ์ของเว็บรูทให้อัตโนมัติ */
     var frame  = document.getElementById('qrFrame');
     var canvas = document.getElementById('qrCanvas');
     if (frame && canvas) {
@@ -627,11 +628,17 @@ document.addEventListener('DOMContentLoaded', function () {
             }
             if (attemptsLeft <= 0) {
                 if (!retried) {
-                    // ลองโหลดซ้ำจากพาธสัมบูรณ์ (กรณี BASE_PATH ในเครื่องกับบนโฮสต์ต่างกัน)
+                    // ลองโหลดซ้ำจากพาธสัมบูรณ์ของเว็บรูท (ครอบคลุมทั้งโฮสต์ที่ root และใต้โฟลเดอร์ย่อย)
                     var s = document.createElement('script');
                     s.src = '/assets/js/qrcode.min.js';
                     s.onload = function () { waitForQrLib(20, true); };
-                    s.onerror = showError;
+                    s.onerror = function () {
+                        var s2 = document.createElement('script');
+                        s2.src = 'assets/js/qrcode.min.js';
+                        s2.onload = function () { waitForQrLib(20, true); };
+                        s2.onerror = showError;
+                        document.head.appendChild(s2);
+                    };
                     document.head.appendChild(s);
                     return;
                 }

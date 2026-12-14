@@ -108,7 +108,7 @@ function clearAuthSession(): void
         'person_id','person_idcard','person_mobile','person_name',
         'logged_in','last_activity','login_time','login_success','visitor','visitor_message',
         'force_2fa_setup','show_2fa_prompt','pending_2fa_secret',
-        'pending_2fa','pending_2fa_at','awaiting_2fa','return_to','flash_success',
+        'pending_2fa','pending_2fa_at','awaiting_2fa','return_to','flash_success','sso_state',
     ];
     foreach ($keys as $k) unset($_SESSION[$k]);
 }
@@ -785,6 +785,36 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST'
     exit;
 }
 
+/* SSO (ระยะยาว): ?sso=1 หรือกดปุ่มในหน้า login -> ส่งไป EDS พร้อม sso_return/sso_state
+   เปิดเฉพาะเมื่อ USE_SSO_REDIRECT=true และ USE_CENTRAL_AUTH=true ใน .env เท่านั้น
+   (ค่าเริ่มต้นปิด: พฤติกรรมเดิมทุกอย่างไม่เปลี่ยนแปลง) */
+if (($_SERVER['REQUEST_METHOD'] ?? '') === 'GET'
+    && (($_GET['sso'] ?? '') === '1')
+    && defined('USE_SSO_REDIRECT') && USE_SSO_REDIRECT
+    && defined('USE_CENTRAL_AUTH') && USE_CENTRAL_AUTH
+    && empty($_SESSION['awaiting_2fa'])
+    && ($_SESSION['logged_in'] ?? false) !== true) {
+    $ssoReturn = defined('SSO_RETURN_URL') ? (string)SSO_RETURN_URL : '';
+    $p = $ssoReturn !== '' ? parse_url($ssoReturn) : false;
+    $hostOk = $p && !empty($p['host'])
+        && in_array(strtolower((string)$p['host']), ['www.thephadho.com', 'thephadho.com', 'localhost', '127.0.0.1'], true)
+        && preg_match('#auth_callback\.php$#', (string)($p['path'] ?? '')) === 1
+        && (strtolower((string)($p['scheme'] ?? '')) === 'https'
+            || (in_array(strtolower((string)$p['host']), ['localhost', '127.0.0.1'], true)
+                && strtolower((string)($p['scheme'] ?? '')) === 'http'));
+    if ($hostOk && $return_to !== '') {
+        $_SESSION['return_to'] = $return_to;
+    }
+    if ($hostOk) {
+        $state = bin2hex(random_bytes(32));
+        $_SESSION['sso_state'] = $state;
+        $sep = (strpos($ssoReturn, '?') === false) ? '?' : '&';
+        header('Location: ' . (string)CENTRAL_AUTH_URL . $sep
+            . 'sso_return=' . urlencode($ssoReturn) . '&sso_state=' . urlencode($state));
+        exit;
+    }
+}
+
 $error         = (string)($_SESSION['login_error'] ?? '');
 unset($_SESSION['login_error']);
 $selected_role = normalizeRole($_SESSION['selected_role'] ?? 'staff');
@@ -903,6 +933,8 @@ $pending = $_SESSION['pending_2fa'] ?? null;
 $awaiting_2fa = !empty($_SESSION['awaiting_2fa']);
 $pendingCentral = $awaiting_2fa && !empty($_SESSION['pending_2fa']['central_auth']);
 $centralAuthUrl = defined('CENTRAL_AUTH_URL') ? (string)CENTRAL_AUTH_URL : 'https://eds.thephadho.com/login.php';
+$ssoEnabled = defined('USE_SSO_REDIRECT') && USE_SSO_REDIRECT
+    && defined('USE_CENTRAL_AUTH') && USE_CENTRAL_AUTH;
 ?>
 <!DOCTYPE html>
 <html lang="th">
@@ -985,6 +1017,7 @@ $centralAuthUrl = defined('CENTRAL_AUTH_URL') ? (string)CENTRAL_AUTH_URL : 'http
         .btn-login:disabled { opacity:.7; cursor:progress; transform:none; box-shadow:none; }
         .btn-login:focus-visible, .btn-back-home:focus-visible, .role-btn:focus-visible, .password-toggle:focus-visible, .register-link:focus-visible { outline:3px solid #8fd3b8; outline-offset:2px; }
         .btn-cancel { margin:.9rem auto 0; display:flex; }
+        a.btn-login { display:flex; align-items:center; justify-content:center; gap:10px; }
         .btn-reset-2fa { width:100%; padding:.9rem; border:0; border-radius:14px; background:linear-gradient(135deg,#c53030,#e25555); color:#fff; font-family:inherit; font-size:1rem; font-weight:600; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; gap:10px; margin-top:.9rem; }
         .btn-reset-2fa:hover { filter:brightness(1.05); }
         .btn-reset-2fa:focus-visible { outline:3px solid #fda4af; outline-offset:2px; }
@@ -1111,6 +1144,13 @@ $centralAuthUrl = defined('CENTRAL_AUTH_URL') ? (string)CENTRAL_AUTH_URL : 'http
                 <i class="fas fa-sign-in-alt" aria-hidden="true"></i> เข้าสู่ระบบ
             </button>
         </form>
+
+        <?php if ($ssoEnabled): ?>
+        <a href="login.php?sso=1<?= $return_to !== '' ? '&return=' . urlencode($return_to) : '' ?>" class="btn-login" style="text-decoration:none; margin-top:.9rem; background:linear-gradient(135deg,var(--green-900),var(--green-700));">
+            <i class="fas fa-right-to-bracket" aria-hidden="true"></i> เข้าสู่ระบบผ่าน EDS (ระบบกลาง)
+        </a>
+        <p class="field-hint" style="margin-top:.5rem;"><i class="fas fa-shield-alt" aria-hidden="true"></i> เจ้าหน้าที่: ยืนยันตัวตนที่ระบบกลาง EDS แล้วกลับมายังเว็บนี้อัตโนมัติ (ต้องได้รับสิทธิ์ m_web=1 ในระบบกลาง)</p>
+        <?php endif; ?>
 
         <?php else: ?>
         <!-- ===================== ฟอร์มยืนยัน 2FA ===================== -->

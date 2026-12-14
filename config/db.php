@@ -66,6 +66,11 @@ define('AUTH_DB_USER', $dotenv['AUTH_DB_USERNAME'] ?? DB_USER);
 define('AUTH_DB_PASS', $dotenv['AUTH_DB_PASSWORD'] ?? DB_PASS);
 define('AUTH_DB_TABLE', $dotenv['AUTH_DB_TABLE'] ?? 'users');
 define('CENTRAL_AUTH_URL', $dotenv['CENTRAL_AUTH_URL'] ?? 'https://eds.thephadho.com/login.php');
+// SSO แบบส่งต่อไป EDS (ระยะยาว): ปุ่มในหน้า login จะพาไป EDS แทนการกรอกเองที่นี่
+// ค่าเริ่มต้นปิด — เปิดด้วย USE_SSO_REDIRECT=true ใน .env หลังทดสอบ callback แล้วเท่านั้น
+// (ต้องเปิด USE_CENTRAL_AUTH=true คู่กัน เพราะ auth_callback.php อ่าน/ใช้โค้ดจากฐานกลาง)
+define('USE_SSO_REDIRECT', filter_var($dotenv['USE_SSO_REDIRECT'] ?? 'false', FILTER_VALIDATE_BOOLEAN));
+define('SSO_RETURN_URL', $dotenv['SSO_RETURN_URL'] ?? 'https://www.thephadho.com/auth_callback.php');
 
 // อ่านค่า SSL จาก .env (ถ้ามี)
 define('DB_SSL_ENABLED', filter_var($dotenv['DB_SSL_ENABLED'] ?? 'false', FILTER_VALIDATE_BOOLEAN));

@@ -158,25 +158,22 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && isset($_POST['save_settings
 // ============================================================
 try {
     // ข่าว
-    $stmt = $pdo->query("SELECT COUNT(*) FROM web_news");
-    $totalNews = $stmt->fetchColumn();
-    $stmt = $pdo->query("SELECT COUNT(*) FROM web_news WHERE status = 'published'");
-    $publishedNews = $stmt->fetchColumn();
+    $row = $pdo->query("SELECT COUNT(*) AS total, SUM(status = 'published') AS published FROM web_news")->fetch(PDO::FETCH_ASSOC);
+    $totalNews = (int)($row['total'] ?? 0);
+    $publishedNews = (int)($row['published'] ?? 0);
     
     // กิจกรรม
-    $stmt = $pdo->query("SELECT COUNT(*) FROM web_events");
-    $totalEvents = $stmt->fetchColumn();
-    $stmt = $pdo->query("SELECT COUNT(*) FROM web_events WHERE status = 'published'");
-    $publishedEvents = $stmt->fetchColumn();
+    $row = $pdo->query("SELECT COUNT(*) AS total, SUM(status = 'published') AS published FROM web_events")->fetch(PDO::FETCH_ASSOC);
+    $totalEvents = (int)($row['total'] ?? 0);
+    $publishedEvents = (int)($row['published'] ?? 0);
     
     // เอกสาร
     $totalDocuments = 0;
     $publishedDocuments = 0;
     try {
-        $stmt = $pdo->query("SELECT COUNT(*) FROM web_documents");
-        $totalDocuments = $stmt->fetchColumn();
-        $stmt = $pdo->query("SELECT COUNT(*) FROM web_documents WHERE status = 'published'");
-        $publishedDocuments = $stmt->fetchColumn();
+        $row = $pdo->query("SELECT COUNT(*) AS total, SUM(status = 'published') AS published FROM web_documents")->fetch(PDO::FETCH_ASSOC);
+        $totalDocuments = (int)($row['total'] ?? 0);
+        $publishedDocuments = (int)($row['published'] ?? 0);
     } catch (PDOException $e) {
         // ตาราง web_documents อาจยังไม่มี
     }
@@ -232,17 +229,25 @@ try {
     $totalUsers = 0;
 }
 
-// พื้นที่จัดเก็บ (upload folders)
-$uploadDirs = ['uploads/documents/', 'img/events/', 'img/news/', 'uploads/images/'];
+// พื้นที่จัดเก็บ (upload folders) — แคชใน session 10 นาที ไม่สแกนโฟลเดอร์ทุกครั้งที่เปิดหน้า
 $totalStorage = 0;
-foreach ($uploadDirs as $dir) {
-    $fullDir = $_SERVER['DOCUMENT_ROOT'] . BASE_PATH . '/' . $dir;
-    if (is_dir($fullDir)) {
-        $iterator = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($fullDir, RecursiveDirectoryIterator::SKIP_DOTS));
-        foreach ($iterator as $file) {
-            $totalStorage += $file->getSize();
+if (isset($_SESSION['admin_storage_cache'], $_SESSION['admin_storage_cache_at'])
+    && is_int($_SESSION['admin_storage_cache'])
+    && (time() - (int)$_SESSION['admin_storage_cache_at']) < 600) {
+    $totalStorage = (int)$_SESSION['admin_storage_cache'];
+} else {
+    $uploadDirs = ['uploads/documents/', 'img/events/', 'img/news/', 'uploads/images/'];
+    foreach ($uploadDirs as $dir) {
+        $fullDir = $_SERVER['DOCUMENT_ROOT'] . BASE_PATH . '/' . $dir;
+        if (is_dir($fullDir)) {
+            $iterator = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($fullDir, RecursiveDirectoryIterator::SKIP_DOTS));
+            foreach ($iterator as $file) {
+                $totalStorage += $file->getSize();
+            }
         }
     }
+    $_SESSION['admin_storage_cache'] = (int)$totalStorage;
+    $_SESSION['admin_storage_cache_at'] = time();
 }
 ?>
 <!DOCTYPE html>
@@ -254,7 +259,7 @@ foreach ($uploadDirs as $dir) {
     <base href="<?php echo htmlspecialchars((string)BASE_HREF, ENT_QUOTES, 'UTF-8'); ?>">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Kanit:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Kanit:wght@400;600;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
     <style>
         /* ===== CSS (โทนแดง) ===== */
@@ -267,11 +272,11 @@ foreach ($uploadDirs as $dir) {
             --gradient-purple: linear-gradient(135deg, #6a1b9a 0%, #7b1fa2 50%, #9c27b0 100%);
             --gradient-red: linear-gradient(135deg, #c62828 0%, #e53935 50%, #ef5350 100%);
             --gradient-gold: linear-gradient(135deg, #b8860b 0%, #d4a017 50%, #f6c445 100%);
-            --shadow-card: 0 8px 32px rgba(0,0,0,0.06);
+            --shadow-card: 0 2px 10px rgba(0,0,0,0.05);
             --radius-lg: 20px;
             --radius-md: 14px;
             --radius-sm: 10px;
-            --transition: all 0.3s cubic-bezier(0.4,0,0.2,1);
+            --transition: background-color .15s ease, border-color .15s ease, color .15s ease;
         }
         a { text-decoration:none; }
         ::-webkit-scrollbar { width:8px; }
@@ -309,18 +314,13 @@ foreach ($uploadDirs as $dir) {
             top: 0; left: 0; right: 0; bottom: 0;
             background: rgba(0,0,0,0.5);
             z-index: 999;
-            backdrop-filter: blur(2px);
         }
         .sidebar-overlay.show { display: block; }
 
         .admin-wrapper { display:flex; min-height:100vh; }
         .sidebar { width: 280px; background: linear-gradient(180deg, #4a0404 0%, #8b0000 100%); color: rgba(255,255,255,0.85); padding: 0 0 20px 0; position: fixed; top:0; left:0; bottom:0; overflow-y:auto; transition: var(--transition); z-index:1000; box-shadow: 4px 0 30px rgba(0,0,0,0.15); }
         .sidebar-brand { padding: 28px 24px 24px; border-bottom: 1px solid rgba(255,255,255,0.06); display: flex; align-items: center; gap: 16px; }
-        .sidebar-brand .brand-icon { width: 52px; height: 52px; background: var(--gradient-primary); border-radius: var(--radius-md); display: flex; align-items: center; justify-content: center; font-size: 1.8rem; color: white; box-shadow: 0 4px 20px rgba(127,0,0,0.4); position: relative; animation: brand-glow 3s ease-in-out infinite; }
-        @keyframes brand-glow {
-            0%, 100% { box-shadow: 0 4px 20px rgba(211,47,47,0.4); }
-            50% { box-shadow: 0 4px 28px rgba(239,111,96,0.6); }
-        }
+        .sidebar-brand .brand-icon { width: 52px; height: 52px; background: var(--gradient-primary); border-radius: var(--radius-md); display: flex; align-items: center; justify-content: center; font-size: 1.8rem; color: white; position: relative; }
         .sidebar-brand .brand-text { font-weight: 700; font-size: 1.1rem; line-height: 1.3; color: white; }
         .sidebar-brand .brand-text small { display: block; font-weight: 300; font-size: 0.7rem; color: rgba(255,255,255,0.5); letter-spacing: 1px; }
         .sidebar-menu { list-style: none; padding: 16px 12px; }
@@ -377,13 +377,6 @@ foreach ($uploadDirs as $dir) {
             padding: 2px 10px;
             border-radius: 30px;
             font-weight: 600;
-            box-shadow: 0 2px 12px rgba(212, 160, 23, 0.45);
-            animation: pulse-badge 2s infinite;
-        }
-        @keyframes pulse-badge {
-            0% { box-shadow: 0 2px 12px rgba(212, 160, 23, 0.45); }
-            50% { box-shadow: 0 2px 20px rgba(212, 160, 23, 0.7); }
-            100% { box-shadow: 0 2px 12px rgba(212, 160, 23, 0.45); }
         }
 
         /* ===== STATS CARD ภาพ (โทนทอง เพื่อความโดดเด่น) ===== */
@@ -405,7 +398,7 @@ foreach ($uploadDirs as $dir) {
         .breadcrumb span { color: #aaa; }
 
         .card { background: white; border-radius: var(--radius-lg); box-shadow: var(--shadow-card); padding: 28px 30px; margin-bottom: 28px; border: 1px solid rgba(0,0,0,0.02); transition: var(--transition); }
-        .card:hover { box-shadow: 0 12px 45px rgba(0,0,0,0.07); }
+        .card:hover {}
         .card-header { display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid #f0f2f5; padding-bottom: 16px; margin-bottom: 22px; flex-wrap: wrap; gap: 12px; }
         .card-header h3 { font-size: 1.1rem; font-weight: 600; color: #1a1a2e; display: flex; align-items: center; gap: 10px; }
         .card-header h3 i { font-size: 0.85rem; color: white; width: 30px; height: 30px; border-radius: 9px; background: var(--gradient-primary); display: flex; align-items: center; justify-content: center; box-shadow: 0 3px 10px rgba(211,47,47,0.3); }
@@ -419,7 +412,7 @@ foreach ($uploadDirs as $dir) {
         .stat-card.orange::before { background: var(--gradient-orange); }
         .stat-card.purple::before { background: var(--gradient-purple); }
         .stat-card.red::before { background: var(--gradient-gold); }
-        .stat-card:hover { transform: translateY(-4px); box-shadow: 0 12px 40px rgba(0,0,0,0.10); }
+        .stat-card:hover { filter: brightness(1.01); }
         .stat-card .stat-header { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 8px; }
         .stat-card .stat-icon { 
             width: 52px; height: 52px; 
@@ -467,7 +460,8 @@ foreach ($uploadDirs as $dir) {
 
         .btn { padding: 10px 30px; border: none; border-radius: var(--radius-sm); font-weight: 600; cursor: pointer; transition: var(--transition); font-family: 'Kanit', sans-serif; font-size: 0.9rem; display: inline-flex; align-items: center; gap: 8px; }
         .btn-primary { background: var(--gradient-primary); color: white; box-shadow: 0 4px 20px rgba(127,0,0,0.25); }
-        .btn-primary:hover { transform: translateY(-2px); box-shadow: 0 8px 35px rgba(127,0,0,0.35); }
+        .btn-primary:hover { filter: brightness(1.05); }
+        .btn-primary:disabled { opacity: .7; cursor: progress; }
         .btn-secondary { background: #eef0f4; color: #444; }
         .btn-secondary:hover { background: #e2e5ea; }
 
@@ -512,11 +506,9 @@ foreach ($uploadDirs as $dir) {
         .quick-action-btn:hover {
             background: white;
             border-color: #d32f2f;
-            transform: translateY(-2px);
-            box-shadow: 0 4px 15px rgba(127,0,0,0.10);
         }
         .quick-action-btn i { font-size: 1.05rem; width: 34px; height: 34px; border-radius: 50%; display: flex; align-items: center; justify-content: center; transition: var(--transition); flex-shrink: 0; }
-        .quick-action-btn:hover i { transform: scale(1.12); }
+        .quick-action-btn:hover i {}
         .quick-action-btn.green i { background: #e8f5e9; color: #2e7d32; }
         .quick-action-btn.blue i { background: #e3f2fd; color: #1565c0; }
         .quick-action-btn.orange i { background: #fff3e0; color: #e65100; }
@@ -968,6 +960,19 @@ foreach ($uploadDirs as $dir) {
                     }
                 }
             });
+
+            // สถานะกำลังบันทึก: ปิดปุ่ม+เปลี่ยนข้อความทันทีเมื่อส่งฟอร์มตั้งค่า (ลดอาการเหมือนค้าง/กดซ้ำ)
+            var settingsForm = document.getElementById('siteSettingsForm');
+            if (settingsForm) {
+                settingsForm.addEventListener('submit', function() {
+                    var btn = settingsForm.querySelector('button[type="submit"]');
+                    if (btn && !btn.disabled) {
+                        btn.disabled = true;
+                        btn.dataset.orig = btn.innerHTML;
+                        btn.innerHTML = '<i class="fas fa-spinner fa-spin" aria-hidden="true"></i> กำลังบันทึก…';
+                    }
+                });
+            }
         });
     </script>
 </body>

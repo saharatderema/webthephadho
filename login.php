@@ -391,7 +391,9 @@ function startSecondFactor(array $identity, bool $hasSecret, string $return_to, 
     $_SESSION['logged_in']      = false;
     $_SESSION['login_success']  = false;
     $_SESSION['return_to']      = $return_to;
-    header('Location: login.php');
+    // ประชาชนต้องรอกรอก 2FA ที่ฟอร์มประชาชน (?citizen=1) เสมอ
+    $isCitizenPending = (($identity['pending']['entity_type'] ?? '') === 'citizen');
+    header('Location: login.php' . ($isCitizenPending ? '?citizen=1' : ''));
     exit;
 }
 
@@ -611,12 +613,11 @@ function handleCitizenLogin(PDO $pdo, string $return_to): string
    ============================================================ */
 function failPending(string $message): void
 {
-    // ประชาชนต้องกลับฟอร์มประชาชน (ไม่ใช่หน้า login ปกติที่อาจเด้งไป EDS ในโหมด SSO-only)
-    $isCitizen = (($_SESSION['pending_2fa']['entity_type'] ?? '') === 'citizen')
-        || (($_SESSION['selected_role'] ?? '') === 'citizen');
-    unset($_SESSION['awaiting_2fa'], $_SESSION['pending_2fa'], $_SESSION['pending_2fa_at'], $_SESSION['return_to']);
+    unset($_SESSION['awaiting_2fa'], $_SESSION['pending_2fa'], $_SESSION['pending_2fa_at'], $_SESSION['return_to'], $_SESSION['sso_state']);
     $_SESSION['login_error'] = $message;
-    header('Location: login.php' . ($isCitizen ? '?citizen=1' : ''));
+    $_SESSION['flash_error'] = $message;
+    // ข้อผิดพลาดระหว่างยืนยันตัวตน: ส่งกลับหน้าเว็บหลัก (ผู้ใช้ไม่ต้องวนที่ฟอร์ม)
+    header('Location: main.php');
     exit;
 }
 
@@ -810,8 +811,11 @@ $return_to  = (is_string($return_raw) && isSafeReturnUrl($return_raw)) ? $return
 if (!empty($_SESSION['awaiting_2fa'])
     && (time() - (int)($_SESSION['pending_2fa_at'] ?? 0)) > PENDING_2FA_TTL
     && $_SERVER['REQUEST_METHOD'] !== 'POST') {
-    unset($_SESSION['awaiting_2fa'], $_SESSION['pending_2fa'], $_SESSION['pending_2fa_at'], $_SESSION['return_to']);
+    unset($_SESSION['awaiting_2fa'], $_SESSION['pending_2fa'], $_SESSION['pending_2fa_at'], $_SESSION['return_to'], $_SESSION['sso_state']);
     $_SESSION['login_error'] = 'หมดเวลายืนยัน 2FA กรุณาเข้าสู่ระบบใหม่';
+    $_SESSION['flash_error'] = 'หมดเวลายืนยัน 2FA กรุณาเข้าสู่ระบบใหม่';
+    header('Location: main.php');
+    exit;
 }
 
 /* ล็อกอินสมบูรณ์อยู่แล้ว → ไปหน้าหลัก */
@@ -861,9 +865,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 
     $csrf = $_POST['csrf_token'] ?? '';
-    if (!is_string($csrf) || !hash_equals($_SESSION['csrf_token'], $csrf)) {
-        $error = 'คำขอไม่ถูกต้องหรือหมดอายุ กรุณาลองใหม่อีกครั้ง';
+    if (!is_string($csrf) || !hash_equals($_SESSION['csrf_token'] ?? '', $csrf)) {
+        // CSRF ไม่ตรง (มักเกิดจากหน้าค้าง/เปิดหลายแท็บ): ไปหน้าเว็บหลักพร้อมข้อความแทนการค้างที่ฟอร์ม
         registerFailure();
+        $_SESSION['login_error'] = 'คำขอเข้าสู่ระบบไม่ถูกต้องหรือหมดอายุ กรุณาเข้าสู่ระบบใหม่';
+        $_SESSION['flash_error'] = 'คำขอเข้าสู่ระบบไม่ถูกต้องหรือหมดอายุ กรุณาเข้าสู่ระบบใหม่';
+        header('Location: main.php');
+        exit;
 
     } elseif ($action === 'cancel_2fa') {
         unset($_SESSION['awaiting_2fa'], $_SESSION['pending_2fa'], $_SESSION['pending_2fa_at'], $_SESSION['return_to']);

@@ -59,9 +59,10 @@ function ssoDashboardFor(string $role): string
 function ssoFail(string $message): void
 {
     $_SESSION['login_error'] = $message;
+    $_SESSION['flash_error'] = $message;
     unset($_SESSION['sso_state']);
-    // โหมด SSO-only: login.php ปกติจะเด้งไป EDS ทันที จึงกลับฟอร์มประชาชนพร้อมข้อความแทน (กันวนลูป)
-    header('Location: login.php?citizen=1');
+    // ข้อผิดพลาดจากการยืนยันตัวตน: ส่งกลับหน้าเว็บหลักเสมอ (ไม่วนกลับฟอร์ม/EDS)
+    header('Location: main.php');
     exit;
 }
 

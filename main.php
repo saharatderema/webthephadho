@@ -34,7 +34,9 @@ $pdo = getDBConnection();
 // ตรวจสอบสถานะ 2FA ค้างจาก login.php
 // ──────────────────────────────────────────────
 if (!empty($_SESSION['awaiting_2fa']) && empty($_SESSION['logged_in'])) {
-    header('Location: login.php');
+    $isCitizenPending = (($_SESSION['pending_2fa']['entity_type'] ?? '') === 'citizen')
+        || (($_SESSION['selected_role'] ?? '') === 'citizen');
+    header('Location: login.php' . ($isCitizenPending ? '?citizen=1' : ''));
     exit;
 }
 if (!empty($_SESSION['force_2fa_setup']) && empty($_SESSION['logged_in'])) {
@@ -164,6 +166,15 @@ if ($login_success) {
 $visitor_alert = !empty($_SESSION['visitor_message']);
 if ($visitor_alert) {
     unset($_SESSION['visitor_message']);
+}
+// ข้อผิดพลาดจากการยืนยันตัวตน (เช่น 2FA หมดอายุ/CSRF/callback) ที่ส่งมาหน้าเว็บหลัก
+$auth_flash_error = (string)($_SESSION['flash_error'] ?? '');
+if ($auth_flash_error !== '') {
+    unset($_SESSION['flash_error']);
+}
+if ($auth_flash_error === '' && !empty($_SESSION['login_error'])) {
+    $auth_flash_error = (string)$_SESSION['login_error'];
+    unset($_SESSION['login_error']);
 }
 
 // CSRF Token
@@ -2880,6 +2891,7 @@ $default_portal_items = [
             var isLoggedIn = <?php echo $logged_in ? 'true' : 'false'; ?>;
             var loginSuccess = <?php echo $login_success ? 'true' : 'false'; ?>;
             var visitorAlert = <?php echo $visitor_alert ? 'true' : 'false'; ?>;
+            var authFlashError = <?php echo json_encode($auth_flash_error, JSON_UNESCAPED_UNICODE); ?>;
             var userName = <?php echo json_encode($user_name, JSON_UNESCAPED_UNICODE); ?>;
             var protectedLinks = <?php echo json_encode($protected_link_urls, JSON_UNESCAPED_UNICODE); ?>;
 
@@ -2914,6 +2926,17 @@ $default_portal_items = [
                     timerProgressBar: true,
                     confirmButtonColor: '#126e51',
                     confirmButtonText: 'ตกลง'
+                });
+            }
+
+            // ข้อผิดพลาดจากการยืนยันตัวตนที่ส่งมาหน้าเว็บหลัก (เช่น 2FA หมดอายุ/CSRF/callback)
+            if (authFlashError) {
+                window.showSwal({
+                    icon: 'error',
+                    title: 'เข้าสู่ระบบไม่สำเร็จ',
+                    text: authFlashError,
+                    confirmButtonColor: '#126e51',
+                    confirmButtonText: 'รับทราบ'
                 });
             }
 

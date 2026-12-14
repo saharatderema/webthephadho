@@ -98,7 +98,7 @@ if (empty($_SESSION['csrf_token'])) {
 
 /* บัญชีจากฐานกลาง: ห้ามใช้หน้าตั้งค่า 2FA ของเว็บนี้ (secret เป็นของฐานกลาง) — ส่งไปตั้งค่าที่ระบบกลาง */
 if (!empty($_SESSION['central_auth'])) {
-    $_SESSION['flash_error'] = 'บัญชีนี้ใช้การยืนยันตัวตนจากระบบกลาง กรุณาตั้งค่า/รีเซ็ต 2FA ที่ eds.thephadho.com';
+    $_SESSION['flash_error'] = 'บัญชีนี้ใช้การยืนยันตัวตนจากระบบกลาง — กรุณาตั้งค่า/รีเซ็ต 2FA ที่ eds.thephadho.com แล้วกลับมากรอกเลขชุดใหม่ในหน้าเข้าสู่ระบบ';
     header('Location: login.php');
     exit;
 }

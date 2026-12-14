@@ -822,7 +822,7 @@ $pending = $_SESSION['pending_2fa'] ?? null;
         if (!empty($_SESSION['awaiting_2fa']) && is_array($pending)) {
             // บัญชีจากฐานกลาง: ห้าม Reset secret ในเว็บนี้/ฐานกลาง — ให้ตั้งค่าที่ระบบกลางแทน (กันเขียนทับผิดฐาน)
             if (!empty($pending['central_auth'])) {
-                $_SESSION['login_error'] = 'บัญชีนี้ใช้การยืนยันตัวตนจากระบบกลาง กรุณารีเซ็ต 2FA ที่ eds.thephadho.com';
+                $_SESSION['login_error'] = 'บัญชีนี้ใช้การยืนยันตัวตนจากระบบกลาง — กรุณารีเซ็ต 2FA ที่ eds.thephadho.com แล้วกลับมากรอกเลขชุดใหม่ที่นี่';
                 header('Location: login.php');
                 exit;
             }
@@ -901,6 +901,8 @@ $pending = $_SESSION['pending_2fa'] ?? null;
 }
 
 $awaiting_2fa = !empty($_SESSION['awaiting_2fa']);
+$pendingCentral = $awaiting_2fa && !empty($_SESSION['pending_2fa']['central_auth']);
+$centralAuthUrl = defined('CENTRAL_AUTH_URL') ? (string)CENTRAL_AUTH_URL : 'https://eds.thephadho.com/login.php';
 ?>
 <!DOCTYPE html>
 <html lang="th">
@@ -1119,7 +1121,11 @@ $awaiting_2fa = !empty($_SESSION['awaiting_2fa']);
             <div class="icon-wrap" aria-hidden="true"><i class="fas fa-shield-alt"></i></div>
             <h2>ยืนยันตัวตน 2 ขั้นตอน</h2>
             <p>กรอกรหัส 6 หลักจากแอป Google / Microsoft Authenticator รหัสนี้ต้องยืนยันภายใน 5 นาที</p>
+            <?php if ($pendingCentral): ?>
+            <p class="field-hint"><i class="fas fa-shield-alt" aria-hidden="true"></i> บัญชีนี้ยืนยันตัวตนผ่าน<strong>ระบบกลาง สสอ.เทพา (EDS)</strong> — ใช้เลข 6 หลักชุดเดิมจากแอป Authenticator ของระบบกลางได้เลยในหน้านี้ หากยังไม่ได้ตั้งค่า 2FA หรือทำแอปหาย ให้ไปตั้งค่าที่ <a href="<?= e($centralAuthUrl) ?>" target="_blank" rel="noopener noreferrer">eds.thephadho.com</a> ก่อน แล้วกลับมากรอกเลขชุดใหม่ที่นี่</p>
+            <?php else: ?>
             <p class="field-hint"><i class="fas fa-qrcode" aria-hidden="true"></i> บัญชีนี้เปิดใช้ 2FA อยู่แล้ว จึงไม่มี QR ให้สแกนในหน้านี้เพื่อความปลอดภัย — เปิดแอป Authenticator แล้วกรอกรหัส 6 หลักปัจจุบันจากบัญชี <strong>SOH-Tea-Na-Admin</strong> ของคุณ (หากยังไม่ได้ผูกแอป ให้ล็อกอินด้วยบัญชีที่ยังไม่มี 2FA เพื่อรับ QR ตั้งค่าครั้งแรก)</p>
+            <?php endif; ?>
         </div>
 
         <?php if ($error !== ''): ?>
@@ -1139,6 +1145,7 @@ $awaiting_2fa = !empty($_SESSION['awaiting_2fa']);
             </button>
         </form>
 
+<?php if (!$pendingCentral): ?>
         <form method="post" id="formReset2fa" autocomplete="off">
             <input type="hidden" name="csrf_token" value="<?= e($_SESSION['csrf_token']) ?>">
             <input type="hidden" name="action" value="reset_2fa">
@@ -1146,6 +1153,11 @@ $awaiting_2fa = !empty($_SESSION['awaiting_2fa']);
                 <i class="fas fa-redo-alt" aria-hidden="true"></i> Reset — ขอ QR Code ใหม่
             </button>
         </form>
+        <?php else: ?>
+        <a href="<?= e($centralAuthUrl) ?>" target="_blank" rel="noopener noreferrer" class="btn-reset-2fa" style="text-decoration:none;">
+            <i class="fas fa-external-link-alt" aria-hidden="true"></i> ยังไม่มี 2FA? ไปตั้งค่าที่ระบบกลาง EDS
+        </a>
+        <?php endif; ?>
 
         <form method="post" id="formCancel2fa">
             <input type="hidden" name="csrf_token" value="<?= e($_SESSION['csrf_token']) ?>">

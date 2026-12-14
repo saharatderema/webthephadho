@@ -65,6 +65,7 @@ define('AUTH_DB_NAME', $dotenv['AUTH_DB_DATABASE'] ?? 'thephad_eds');
 define('AUTH_DB_USER', $dotenv['AUTH_DB_USERNAME'] ?? DB_USER);
 define('AUTH_DB_PASS', $dotenv['AUTH_DB_PASSWORD'] ?? DB_PASS);
 define('AUTH_DB_TABLE', $dotenv['AUTH_DB_TABLE'] ?? 'users');
+define('CENTRAL_AUTH_URL', $dotenv['CENTRAL_AUTH_URL'] ?? 'https://eds.thephadho.com/login.php');
 
 // อ่านค่า SSL จาก .env (ถ้ามี)
 define('DB_SSL_ENABLED', filter_var($dotenv['DB_SSL_ENABLED'] ?? 'false', FILTER_VALIDATE_BOOLEAN));

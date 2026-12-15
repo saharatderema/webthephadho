@@ -752,11 +752,6 @@ $formIntro = $introData ?? [
                 
                 <!-- ===== เมนูจัดการภาพ (โทนสีแดง) ===== -->
                 <li><a href="<?php echo BASE_PATH; ?>/page/admin/admin_pic.php" class="menu-red"><i class="fas fa-images"></i> จัดการภาพ <span class="badge-red"><i class="fas fa-image" style="font-size:0.55rem;margin-right:3px;"></i> <?php echo $totalImages; ?></span></a></li>
-                
-                <li class="menu-label"><i class="fas fa-users"></i> ระบบ</li>
-                <li><a href="<?php echo BASE_PATH; ?>/page/admin/admin_user.php"><i class="fas fa-users-cog"></i> จัดการผู้ใช้</a></li>
-                <li><a href="<?php echo BASE_PATH; ?>/page/admin/admin_user_setup.php"><i class="fas fa-sliders-h"></i> ตั้งค่าระบบผู้ใช้</a></li>
-                <li><a href="#"><i class="fas fa-chart-bar"></i> รายงาน</a></li>
             </ul>
             <div class="sidebar-footer">
                 <a href="<?php echo BASE_PATH; ?>/logout.php"><i class="fas fa-sign-out-alt"></i> ออกจากระบบ</a>

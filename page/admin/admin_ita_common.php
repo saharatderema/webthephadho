@@ -47,19 +47,6 @@ function ita_start($title, $active) {
         'admin_ita_links.php' => ['ลิงก์ ITA', 'fa-link'],
         'admin_ita_history.php' => ['ประวัติ', 'fa-clock-rotate-left'],
     ];
-    $mainMenu = [
-        ['main_admin.php', 'แดชบอร์ด', 'fa-tachometer-alt'],
-        ['admin_news.php', 'จัดการข่าว', 'fa-newspaper'],
-        ['admin_event.php', 'จัดการกิจกรรม', 'fa-calendar-alt'],
-        ['admin_document.php', 'จัดการเอกสาร', 'fa-file-alt'],
-        ['admin_link.php', 'จัดการลิงก์', 'fa-link'],
-        ['admin_ita.php', 'จัดการระบบ ITA', 'fa-clipboard-check'],
-        ['admin_intro.php', 'จัดการภาพหน้าแรก', 'fa-monument'],
-        ['admin_heroslide.php', 'จัดการ Hero Slideshow', 'fa-sliders-h'],
-        ['admin_pic.php', 'จัดการภาพ', 'fa-images'],
-        ['admin_user.php', 'จัดการผู้ใช้', 'fa-users-cog'],
-        ['logout.php', 'ออกจากระบบ', 'fa-sign-out-alt'],
-    ];
     $currentFile = basename($_SERVER['PHP_SELF'] ?? '');
     $bp = ita_h(BASE_PATH);
     $badgeNews = '<span class="badge-menu">' . (int)$itaTotalNews . '</span>';

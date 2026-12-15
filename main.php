@@ -971,17 +971,23 @@ $default_portal_items = [
             padding: 0.45rem 1.3rem !important;
             border-radius: 999px;
             font-size: 0.86rem;
-            box-shadow: 0 4px 14px rgba(234, 88, 12, 0.25);
+            box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 2px 6px rgba(234, 88, 12, 0.18);
             font-weight: 600;
+            outline: none;
         }
         nav > ul > li > a.nav-cta i { color: white !important; }
         nav > ul > li > a.nav-cta:hover {
             transform: translateY(-2px);
-            box-shadow: 0 6px 20px rgba(234, 88, 12, 0.35);
+            box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 4px 12px rgba(234, 88, 12, 0.22);
+        }
+        nav > ul > li > a.nav-cta:focus:not(:focus-visible) { outline: none; }
+        nav > ul > li > a.nav-cta:focus-visible {
+            outline: 3px solid var(--gov-green-dark);
+            outline-offset: 3px;
         }
         nav > ul > li > a.nav-cta.logged-in {
             background: linear-gradient(135deg, var(--gov-green-dark), var(--gov-green-main));
-            box-shadow: 0 4px 15px rgba(10, 76, 58, 0.25);
+            box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 2px 6px rgba(10, 76, 58, 0.18);
         }
         .session-timer {
             font-size: 0.72rem;

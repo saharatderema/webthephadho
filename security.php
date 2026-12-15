@@ -460,7 +460,7 @@ function set_security_headers() {
     header('Referrer-Policy: strict-origin-when-cross-origin');
     
     // Content Security Policy (CSP)
-    header("Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com https://maps.googleapis.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com https://cdnjs.cloudflare.com; img-src 'self' data: https://images.unsplash.com; connect-src 'self';");
+    header("Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com https://maps.googleapis.com https://connect.facebook.net https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdnjs.cloudflare.com https://cdn.jsdelivr.net; font-src 'self' https://fonts.gstatic.com https://cdnjs.cloudflare.com; img-src 'self' data: https://images.unsplash.com https://*.facebook.com https://*.fbcdn.net https://i.ytimg.com; connect-src 'self' https://*.facebook.com https://connect.facebook.net; frame-src https://www.facebook.com https://*.facebook.com https://www.youtube.com https://www.youtube-nocookie.com;");
     
     // HSTS (เฉพาะ Production)
     $host = $_SERVER['HTTP_HOST'] ?? '';

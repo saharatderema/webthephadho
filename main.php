@@ -2207,7 +2207,7 @@ $default_portal_items = [
                     <i class="fas fa-phone-volume"></i> สายด่วน: (074) 376-296
                 </a>
                 <div class="social-mini">
-                    <a href="#" aria-label="Facebook"><i class="fab fa-facebook-f"></i></a>
+                    <a href="https://www.facebook.com/profile.php?id=100088729981396" target="_blank" rel="noopener noreferrer" aria-label="Facebook"><i class="fab fa-facebook-f"></i></a>
                     <a href="#" aria-label="Line"><i class="fab fa-line"></i></a>
                     <a href="#" aria-label="YouTube"><i class="fab fa-youtube"></i></a>
                 </div>
@@ -2843,13 +2843,17 @@ $default_portal_items = [
                         <h4>Facebook Official</h4>
                     </div>
                     <div class="social-card-body">
-                        <div class="fb-page" 
+                        <div class="fb-page"
                              data-tabs="timeline,events"
-                             data-href="https://www.facebook.com/profile.php?id=*************96"
+                             data-href="https://www.facebook.com/profile.php?id=100088729981396"
                              data-width="340"
                              data-height="380"
                              data-hide-cover="false"
+                             data-adapt-container-width="true"
                              data-show-facepile="true">
+                            <blockquote cite="https://www.facebook.com/profile.php?id=100088729981396" class="fb-xfbml-parse-ignore">
+                                <a href="https://www.facebook.com/profile.php?id=100088729981396">สำนักงานสาธารณสุขอำเภอเทพา จังหวัดสงขลา</a>
+                            </blockquote>
                         </div>
                         <div id="fb-root"></div>
                         <script async defer crossorigin="anonymous" src="https://connect.facebook.net/th_TH/sdk.js#xfbml=1&version=v18.0"></script>
@@ -2932,7 +2936,7 @@ $default_portal_items = [
                 </div>
                 <div>
                     <h4><i class="fas fa-share-alt"></i> ช่องทางติดต่อออนไลน์</h4>
-                    <a href="#"><i class="fab fa-facebook-square"></i> Facebook สสอ.เทพา</a>
+                    <a href="https://www.facebook.com/profile.php?id=100088729981396" target="_blank" rel="noopener noreferrer"><i class="fab fa-facebook-square"></i> Facebook สสอ.เทพา</a>
                     <a href="#"><i class="fab fa-line"></i> Line Official Account</a>
                     <a href="#"><i class="fab fa-youtube"></i> YouTube Channel</a>
                     <a href="#"><i class="fas fa-shield-halved"></i> นโยบายคุ้มครองข้อมูลส่วนบุคคล (PDPA)</a>

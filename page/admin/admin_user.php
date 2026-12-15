@@ -678,6 +678,7 @@ try {
         .sidebar::-webkit-scrollbar-track { background: transparent; }
         .sidebar::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.2); border-radius: 10px; }
     </style>
+<link rel="stylesheet" href="<?php echo BASE_PATH; ?>/assets/css/admin-lte.css?v=1">
 </head>
 <body>
     <button class="hamburger" id="hamburgerBtn" aria-label="เปิดเมนู">
@@ -726,7 +727,7 @@ try {
         <!-- ===== MAIN CONTENT ===== -->
         <main class="main-content">
             <div class="topbar">
-                <div class="page-title">
+                <div class="page-title"><button type="button" class="lte-push" id="ltePushBtn" aria-label="ยุบ/ขยายเมนู" title="ยุบ/ขยายเมนู"><i class="fas fa-bars"></i></button>
                     <i class="fas fa-users-cog"></i>
                     <h2>จัดการผู้ใช้</h2>
                 </div>
@@ -1377,5 +1378,6 @@ try {
     });
   });
 })();
-</script></body>
+</script><script src="<?php echo BASE_PATH; ?>/assets/js/admin-lte.js?v=1" defer></script>
+</body>
 </html>

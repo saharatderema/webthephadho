@@ -1,0 +1,95 @@
+/* AdminLTE-style skin for the existing admin pages (additive overlay only).
+   Loaded AFTER each page's inline <style> so layout rules win where needed.
+   No webfonts/CDN beyond what pages already load; uses currentColor icons. */
+:root{
+  --lte-w:260px; --lte-bar:56px; --lte-red:#b91c1c; --lte-red-d:#7f1d1d; --lte-gold:#f6c445;
+  --lte-ink:#17202b; --lte-line:#e3e8f0; --lte-bg:#f4f6fa; --lte-card:#fff; --lte-muted:#667085;
+  --lte-ok:#16703c; --lte-warn:#b54708; --lte-err:#b42318; --lte-info:#175cd3; --lte-r:12px;
+  --lte-shadow:0 1px 2px rgba(16,24,40,.05),0 10px 28px rgba(16,24,40,.06);
+}
+/* ---------- sidebar (AdminLTE-like, brand red kept) ---------- */
+.lte-body .sidebar{width:var(--lte-w);background:linear-gradient(180deg,#3d0505,#7f1d1d 58%,#5c0d0d);box-shadow:4px 0 24px rgba(69,10,10,.28)}
+.lte-body .sidebar-brand{padding:16px 18px;min-height:var(--lte-bar);border-bottom-color:rgba(255,255,255,.09)}
+.lte-body .sidebar-brand .brand-icon{width:40px;height:40px}
+.lte-body .sidebar-menu{padding:10px 12px 16px}
+.lte-body .sidebar-menu li a{min-height:40px;padding:9px 12px;border-radius:9px}
+.lte-body .sidebar-menu li a:hover{background:rgba(255,255,255,.10)}
+.lte-body .sidebar-menu li a.active{background:rgba(255,255,255,.14);box-shadow:inset 3px 0 0 var(--lte-gold)}
+.lte-body .sidebar-menu li a[href$="logout.php"],.lte-body .sidebar-footer a{border-top:1px solid rgba(255,255,255,.10)}
+.lte-collapsed .sidebar{width:68px}
+.lte-collapsed .sidebar .brand-text,.lte-collapsed .sidebar-menu .menu-label,.lte-collapsed .sidebar-menu li a span,.lte-collapsed .sidebar-menu li a .badge-menu,.lte-collapsed .sidebar-menu li a .badge-red,.lte-collapsed .sidebar-footer a span{display:none}
+.lte-collapsed .sidebar-menu li a,.lte-collapsed .sidebar-footer a{justify-content:center;padding-left:8px;padding-right:8px}
+.lte-collapsed .main-content{margin-left:68px}
+.lte-collapsed .sidebar-brand{justify-content:center;padding-left:8px;padding-right:8px}
+/* ---------- topbar ---------- */
+.lte-body .topbar{height:var(--lte-bar);border-radius:var(--lte-r);box-shadow:var(--lte-shadow);border:1px solid var(--lte-line);position:sticky;top:12px;z-index:60}
+.lte-body .topbar .page-title h2,.lte-body .topbar .page-title h1{font-size:1.15rem}
+.lte-push{display:inline-flex;align-items:center;justify-content:center;width:38px;height:38px;border-radius:9px;border:1px solid var(--lte-line);background:#fff;color:var(--lte-ink);cursor:pointer;flex:none}
+.lte-push:hover{border-color:var(--lte-red);color:var(--lte-red)}
+.lte-push .fas{font-size:16px}
+.lte-bell{position:relative;display:inline-flex;align-items:center;justify-content:center;width:38px;height:38px;border-radius:9px;border:1px solid var(--lte-line);background:#fff;color:var(--lte-ink)}
+.lte-bell:hover{border-color:var(--lte-red);color:var(--lte-red);text-decoration:none}
+.lte-bell .badge{position:absolute;top:-6px;right:-6px;min-width:18px;height:18px;padding:0 5px;border-radius:999px;background:var(--lte-err);color:#fff;font-size:.65rem;font-weight:800;display:grid;place-items:center;line-height:1}
+/* ---------- content cards / small-box stats ---------- */
+.lte-body .card{border:1px solid var(--lte-line);border-radius:var(--lte-r);box-shadow:var(--lte-shadow)}
+.lte-body .card-header{border-bottom:1px solid var(--lte-line)}
+.lte-body .stat-card{border-radius:var(--lte-r);border:1px solid var(--lte-line);box-shadow:var(--lte-shadow);padding:20px 22px}
+.lte-body .stat-card::before{height:4px;inset:0 0 auto 0;width:auto}
+.lte-body .stat-number{font-size:1.9rem}
+.lte-body .stat-icon{width:48px;height:48px}
+.lte-smallbox{position:relative;color:#fff;border-radius:var(--lte-r);padding:18px 20px;overflow:hidden;box-shadow:var(--lte-shadow);display:block}
+.lte-smallbox:hover{text-decoration:none;filter:brightness(.97)}
+.lte-smallbox .num{font-size:2rem;font-weight:800;line-height:1.05}
+.lte-smallbox .lab{opacity:.92;font-size:.92rem}
+.lte-smallbox .sub{opacity:.85;font-size:.78rem}
+.lte-smallbox .ic-bg{position:absolute;right:10px;top:8px;font-size:64px;opacity:.22;pointer-events:none}
+.lte-bg-red{background:linear-gradient(135deg,#991b1b,#dc2626)}
+.lte-bg-green{background:linear-gradient(135deg,#15803d,#16a34a)}
+.lte-bg-blue{background:linear-gradient(135deg,#1d4ed8,#2563eb)}
+.lte-bg-gold{background:linear-gradient(135deg,#b45309,#f59e0b)}
+.lte-bg-purple{background:linear-gradient(135deg,#6d28d9,#7c3aed)}
+/* ---------- tables (xCRUD-like toolbar + pagination) ---------- */
+.lte-body table th{background:#f8fafc;color:#475467;font-size:.72rem;letter-spacing:.05em;text-transform:uppercase}
+.lte-body table td{border-bottom-color:#eef2f6}
+.lte-body .table-responsive{border:1px solid var(--lte-line);border-radius:10px}
+.lte-toolbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+.lte-toolbar .spacer{flex:1}
+.lte-tool{display:inline-flex;align-items:center;gap:6px;min-height:36px;padding:7px 13px;border-radius:8px;border:1px solid var(--lte-line);background:#fff;color:var(--lte-ink);font-weight:600;font-size:.85rem;cursor:pointer}
+.lte-tool:hover{border-color:var(--lte-red);color:var(--lte-red);text-decoration:none}
+.lte-tool.primary{background:var(--lte-red);border-color:var(--lte-red);color:#fff}
+.lte-tool.primary:hover{filter:brightness(.95)}
+.lte-pager{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:14px}
+.lte-pager a,.lte-pager span{min-width:34px;height:34px;padding:0 9px;display:inline-flex;align-items:center;justify-content:center;border:1px solid var(--lte-line);border-radius:8px;background:#fff;color:var(--lte-ink);font-size:.85rem;font-weight:600}
+.lte-pager a:hover{border-color:var(--lte-red);color:var(--lte-red);text-decoration:none}
+.lte-pager .on{background:var(--lte-red);border-color:var(--lte-red);color:#fff}
+.lte-pager .off{opacity:.45;pointer-events:none}
+/* ---------- forms / readonly view ---------- */
+.lte-body .form-group input,.lte-body .form-group select,.lte-body .form-group textarea{border-radius:9px;border-color:var(--lte-line);background:#fbfcfe}
+.lte-body .form-group input:focus,.lte-body .form-group select:focus,.lte-body .form-group textarea:focus{border-color:var(--lte-red);box-shadow:0 0 0 3px rgba(185,28,28,.16);background:#fff}
+.lte-body .btn-primary{background:var(--lte-red);box-shadow:none}
+.lte-body .btn-primary:hover{filter:brightness(.94)}
+.lte-view{display:grid;grid-template-columns:190px 1fr;gap:10px 18px}
+.lte-view dt{font-weight:700;color:#475467}
+.lte-view dd{margin:0;overflow-wrap:anywhere}
+@media (max-width:640px){.lte-view{grid-template-columns:1fr}}
+/* ---------- ITA reuse (common shell classes) ---------- */
+.admin-shell{background:var(--lte-bg)}
+.admin-shell .topbar,.admin-shell .top{background:#fff;border:1px solid var(--lte-line);border-radius:var(--lte-r);box-shadow:var(--lte-shadow);padding:12px 18px}
+.lte-body .main-content{background:transparent}
+/* ---------- responsive ---------- */
+@media (max-width:992px){
+  .lte-collapsed .sidebar{width:var(--lte-w)}
+  .lte-collapsed .main-content{margin-left:0}
+  .lte-collapsed .sidebar .brand-text,.lte-collapsed .sidebar-menu li a span,.lte-collapsed .sidebar-footer a span{display:initial}
+  .lte-collapsed .sidebar-menu .menu-label{display:flex}
+  .lte-push{display:none}
+}
+@media (min-width:993px){
+  .lte-body .main-content{transition:margin-left .2s ease}
+  .lte-body .sidebar{transition:width .2s ease}
+  .lte-collapsed .sidebar-menu li a .badge-menu,.lte-collapsed .sidebar-menu li a .badge-red{display:none}
+}
+@media (max-width:640px){
+  .lte-body .topbar{top:8px}
+  .lte-bell{display:none}
+}

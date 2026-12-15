@@ -1203,6 +1203,7 @@ $inactive_slides = count($slides) - $active_slides;
             .preview-slide { min-height: 240px; }
         }
     </style>
+<link rel="stylesheet" href="<?php echo BASE_PATH; ?>/assets/css/admin-lte.css?v=1">
 </head>
 <body>
     <!-- ===== HAMBURGER ===== -->
@@ -1253,7 +1254,7 @@ $inactive_slides = count($slides) - $active_slides;
         <main class="main-content">
             <!-- ===== TOPBAR ===== -->
             <div class="topbar">
-                <div class="page-title">
+                <div class="page-title"><button type="button" class="lte-push" id="ltePushBtn" aria-label="ยุบ/ขยายเมนู" title="ยุบ/ขยายเมนู"><i class="fas fa-bars"></i></button>
                     <i class="fas fa-sliders-h"></i>
                     <h2>
                         <?php
@@ -1875,5 +1876,6 @@ $inactive_slides = count($slides) - $active_slides;
     });
   });
 })();
-</script></body>
+</script><script src="<?php echo BASE_PATH; ?>/assets/js/admin-lte.js?v=1" defer></script>
+</body>
 </html>

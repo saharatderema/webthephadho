@@ -987,6 +987,7 @@ if (!isset($totalNews)) {
         .sidebar::-webkit-scrollbar-track { background: transparent; }
         .sidebar::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.2); border-radius: 10px; }
     </style>
+<link rel="stylesheet" href="<?php echo BASE_PATH; ?>/assets/css/admin-lte.css?v=1">
 </head>
 <body>
     <!-- ===== HAMBURGER ===== -->
@@ -1039,7 +1040,7 @@ if (!isset($totalNews)) {
             TOPBAR + BREADCRUMB (แสดงทุกหน้า)
             ============================================================ -->
             <div class="topbar">
-                <div class="page-title">
+                <div class="page-title"><button type="button" class="lte-push" id="ltePushBtn" aria-label="ยุบ/ขยายเมนู" title="ยุบ/ขยายเมนู"><i class="fas fa-bars"></i></button>
                     <i class="fas <?php echo ($action === 'add') ? 'fa-plus-circle' : (($action === 'edit') ? 'fa-edit' : (($action === 'view') ? 'fa-eye' : 'fa-calendar-alt')); ?>"></i>
                     <h2>
                         <?php
@@ -1876,5 +1877,6 @@ if (!isset($totalNews)) {
     });
   });
 })();
-</script></body>
+</script><script src="<?php echo BASE_PATH; ?>/assets/js/admin-lte.js?v=1" defer></script>
+</body>
 </html>

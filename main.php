@@ -2209,7 +2209,7 @@ $default_portal_items = [
                 <div class="social-mini">
                     <a href="https://www.facebook.com/profile.php?id=100088729981396" target="_blank" rel="noopener noreferrer" aria-label="Facebook"><i class="fab fa-facebook-f"></i></a>
                     <a href="#" aria-label="Line"><i class="fab fa-line"></i></a>
-                    <a href="#" aria-label="YouTube"><i class="fab fa-youtube"></i></a>
+                    <a href="https://www.youtube.com/@thephadho/featured" target="_blank" rel="noopener noreferrer" aria-label="YouTube"><i class="fab fa-youtube"></i></a>
                 </div>
             </div>
         </div>
@@ -2867,11 +2867,15 @@ $default_portal_items = [
                     </div>
                     <div class="social-card-body">
                         <div class="video-wrapper">
-                            <iframe src="https://www.youtube.com/embed/dQw4w9WgXcQ" 
-                                    title="YouTube video player" 
-                                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" 
+                            <iframe src="https://www.youtube-nocookie.com/embed/PB1ynjOk0CU" 
+                                    title="งานเกษียณ สสอ67 — thepha dho official" 
+                                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" 
+                                    referrerpolicy="strict-origin-when-cross-origin"
                                     allowfullscreen>
                             </iframe>
+                            <p style="margin-top:0.6rem;font-size:0.82rem;text-align:center;">
+                                <a href="https://www.youtube.com/@thephadho/featured" target="_blank" rel="noopener noreferrer">ติดตามช่อง thepha dho official บน YouTube <i class="fas fa-external-link-alt"></i></a>
+                            </p>
                         </div>
                     </div>
                 </div>
@@ -2938,7 +2942,7 @@ $default_portal_items = [
                     <h4><i class="fas fa-share-alt"></i> ช่องทางติดต่อออนไลน์</h4>
                     <a href="https://www.facebook.com/profile.php?id=100088729981396" target="_blank" rel="noopener noreferrer"><i class="fab fa-facebook-square"></i> Facebook สสอ.เทพา</a>
                     <a href="#"><i class="fab fa-line"></i> Line Official Account</a>
-                    <a href="#"><i class="fab fa-youtube"></i> YouTube Channel</a>
+                    <a href="https://www.youtube.com/@thephadho/featured" target="_blank" rel="noopener noreferrer"><i class="fab fa-youtube"></i> YouTube Channel</a>
                     <a href="#"><i class="fas fa-shield-halved"></i> นโยบายคุ้มครองข้อมูลส่วนบุคคล (PDPA)</a>
                 </div>
             </div>

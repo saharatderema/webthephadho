@@ -989,6 +989,19 @@ $default_portal_items = [
             background: linear-gradient(135deg, var(--gov-green-dark), var(--gov-green-main));
             box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 2px 6px rgba(10, 76, 58, 0.18);
         }
+        /* ปุ่มล็อกอินคู่ใน header (ส้ม + ขาว) — กันข้อความขาวบนพื้นขาว และให้อยู่บรรทัดเดียวกัน */
+        nav > ul > li { display: flex; align-items: center; gap: 0.5rem; }
+        nav > ul > li > a.nav-cta-citizen {
+            background: #ffffff !important;
+            color: var(--gov-green-main) !important;
+            border: 1.5px solid var(--gov-green-main);
+            box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.8), 0 2px 6px rgba(10, 76, 58, 0.12);
+        }
+        nav > ul > li > a.nav-cta-citizen i { color: var(--gov-green-main) !important; }
+        nav > ul > li > a.nav-cta-citizen:hover {
+            background: #ecfdf5 !important;
+            box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.8), 0 4px 12px rgba(10, 76, 58, 0.16);
+        }
         .session-timer {
             font-size: 0.72rem;
             font-weight: 600;

@@ -192,6 +192,46 @@ $csrf_token = $_SESSION['csrf_token'];
 // ──────────────────────────────────────────────
 // ฟังก์ชันช่วยเหลือสำหรับเมนู (ถูกเรียกใช้โดย header.php)
 // ──────────────────────────────────────────────
+/**
+ * กรอง URL สำหรับ href จากฐานข้อมูล (กัน stored XSS ผ่าน javascript:/data:/vbscript:)
+ * อนุญาต: https?://, path ภายใน (/... หรือ relative), #anchor, tel:, mailto:
+ * ปฏิเสธ: protocol-relative (//host), scheme อันตรายอื่น ๆ, control chars, backslash
+ * คืน fallback เมื่อไม่ผ่าน
+ */
+function safePublicUrl($url, $fallback = '#') {
+    $url = trim((string)($url ?? ''));
+    if ($url === '') return $fallback;
+    if (preg_match('/[\x00-\x1F\x7F]/', $url)) return $fallback;
+    if (strpos($url, '\\') !== false) return $fallback;
+    if (preg_match('#^https?://#i', $url)) {
+        $p = parse_url($url);
+        if ($p === false || empty($p['host'])) return $fallback;
+        return $url;
+    }
+    if (preg_match('#^(tel|mailto):#i', $url)) {
+        return preg_match('#^(tel|mailto):[^\s"\'<>]+$#i', $url) ? $url : $fallback;
+    }
+    if (preg_match('#^[a-z][a-z0-9+.\-]*:#i', $url)) return $fallback; // scheme อื่น (javascript:, data:, ...)
+    if (strpos($url, '//') === 0) return $fallback;                    // protocol-relative
+    return $url; // relative path / #anchor / /abs path (ภายในเว็บ)
+}
+
+/** กรอง URL สำหรับ src รูปภาพ — ใช้เกณฑ์เดียวกับ safePublicUrl (ไม่รับ tel:/mailto:) */
+function safePublicImageUrl($url, $fallback = '') {
+    $url = trim((string)($url ?? ''));
+    if ($url === '') return $fallback;
+    if (preg_match('/[\x00-\x1F\x7F]/', $url)) return $fallback;
+    if (strpos($url, '\\') !== false) return $fallback;
+    if (preg_match('#^https?://#i', $url)) {
+        $p = parse_url($url);
+        if ($p === false || empty($p['host'])) return $fallback;
+        return $url;
+    }
+    if (preg_match('#^[a-z][a-z0-9+.\-]*:#i', $url)) return $fallback; // data:, javascript:, ftp:, ...
+    if (strpos($url, '//') === 0) return $fallback;
+    return $url; // local path
+}
+
 function getMenuItems($pdo, $parent = 0, $menu_type = 'main') {
     try {
         $stmt = $pdo->prepare("SELECT * FROM web_menu WHERE parent_id = ? AND status = 'active' AND menu_type = ? ORDER BY sort_order ASC");
@@ -240,7 +280,7 @@ function buildMenuHTML($pdo, $parent = 0, $menu_type = 'main') {
         if ($hasChildren) {
             $html .= '<a href="#" class="dropdown-toggle">';
         } else {
-            $html .= '<a href="' . htmlspecialchars($item['link'], ENT_QUOTES) . '"' . $target . '>';
+            $html .= '<a href="' . htmlspecialchars(safePublicUrl($item['link'] ?? ''), ENT_QUOTES, 'UTF-8') . '"' . $target . '>';
         }
         $html .= '<i class="fas ' . $icon . '"></i> ';
         $html .= htmlspecialchars($item['title'], ENT_QUOTES);
@@ -253,7 +293,7 @@ function buildMenuHTML($pdo, $parent = 0, $menu_type = 'main') {
             foreach ($children as $child) {
                 $targetChild = !empty($child['target']) ? ' target="' . htmlspecialchars($child['target'], ENT_QUOTES) . '"' : '';
                 $childIcon = $iconMap[$child['title']] ?? 'fa-circle';
-                $html .= '<li><a href="' . htmlspecialchars($child['link'], ENT_QUOTES) . '"' . $targetChild . '>';
+                $html .= '<li><a href="' . htmlspecialchars(safePublicUrl($child['link'] ?? ''), ENT_QUOTES, 'UTF-8') . '"' . $targetChild . '>';
                 $html .= '<i class="fas ' . $childIcon . '"></i> ' . htmlspecialchars($child['title'], ENT_QUOTES);
                 $html .= '</a></li>';
             }
@@ -412,7 +452,7 @@ function getActivityThumbnail($activity) {
         $isImages = explode(',', $activity['is_images']);
         foreach ($isImages as $index => $isImage) {
             if ($isImage == 1 && !empty($filePaths[$index])) {
-                return $filePaths[$index];
+                return safePublicImageUrl($filePaths[$index]);
             }
         }
     }
@@ -466,7 +506,7 @@ function getNewsThumbnail($news) {
         $isImages = explode(',', $news['is_images']);
         foreach ($isImages as $index => $isImage) {
             if ($isImage == 1 && !empty($filePaths[$index])) {
-                return $filePaths[$index];
+                return safePublicImageUrl($filePaths[$index]);
             }
         }
     }
@@ -482,9 +522,10 @@ function truncateText($text, $length = 120) {
 }
 
 function getGalleryImageUrl($image_path) {
-    if (empty($image_path)) return '';
-    if (filter_var($image_path, FILTER_VALIDATE_URL)) return $image_path;
-    return rtrim(BASE_PATH, '/') . '/' . ltrim($image_path, '/');
+    $safe = safePublicImageUrl($image_path ?? '', '');
+    if ($safe === '') return '';
+    if (preg_match('#^https?://#i', $safe)) return $safe;
+    return rtrim(BASE_PATH, '/') . '/' . ltrim($safe, '/');
 }
 
 function formatFileSize($bytes) {
@@ -498,9 +539,10 @@ function formatFileSize($bytes) {
 }
 
 function getHeroImageUrl($image_path) {
-    if (empty($image_path)) return 'img/slide1.png';
-    if (filter_var($image_path, FILTER_VALIDATE_URL)) return $image_path;
-    return rtrim(BASE_PATH, '/') . '/' . ltrim($image_path, '/');
+    $safe = safePublicImageUrl($image_path ?? '', '');
+    if ($safe === '') return rtrim(BASE_PATH, '/') . '/img/slide1.png';
+    if (preg_match('#^https?://#i', $safe)) return $safe;
+    return rtrim(BASE_PATH, '/') . '/' . ltrim($safe, '/');
 }
 
 function ensureHeroSlidesTable($pdo) {
@@ -2238,12 +2280,12 @@ $default_portal_items = [
                         <?php endif; ?>
                         <div class="hero-buttons">
                             <?php if (!empty($slide_primary_text)): ?>
-                                <a href="<?php echo htmlspecialchars($slide_primary_link ?: '#', ENT_QUOTES, 'UTF-8'); ?>" class="btn btn-primary">
+                                <a href="<?php echo htmlspecialchars(safePublicUrl($slide_primary_link ?: '#'), ENT_QUOTES, 'UTF-8'); ?>" class="btn btn-primary">
                                     <i class="fas fa-bolt"></i> <?php echo htmlspecialchars($slide_primary_text, ENT_QUOTES, 'UTF-8'); ?>
                                 </a>
                             <?php endif; ?>
                             <?php if (!empty($slide_secondary_text)): ?>
-                                <a href="<?php echo htmlspecialchars($slide_secondary_link ?: '#', ENT_QUOTES, 'UTF-8'); ?>" class="btn btn-secondary">
+                                <a href="<?php echo htmlspecialchars(safePublicUrl($slide_secondary_link ?: '#'), ENT_QUOTES, 'UTF-8'); ?>" class="btn btn-secondary">
                                     <i class="fas fa-compass"></i> <?php echo htmlspecialchars($slide_secondary_text, ENT_QUOTES, 'UTF-8'); ?>
                                 </a>
                             <?php endif; ?>
@@ -2343,7 +2385,7 @@ $default_portal_items = [
                     $fallbackPalette = array_values($menuColors);
                     foreach ($quick_menus as $idx => $menu):
                         $title = $menu['title'];
-                        $link = !empty($menu['link']) ? htmlspecialchars($menu['link'], ENT_QUOTES) : '#';
+                        $link = htmlspecialchars(safePublicUrl($menu['link'] ?? ''), ENT_QUOTES, 'UTF-8');
                         $target = !empty($menu['target']) ? ' target="' . htmlspecialchars($menu['target'], ENT_QUOTES) . '"' : '';
                         
                         $palette = $menuColors[$title] ?? $fallbackPalette[$idx % count($fallbackPalette)];
@@ -2366,7 +2408,7 @@ $default_portal_items = [
                     <?php endforeach; ?>
                 <?php else: ?>
                     <?php foreach ($default_portal_items as $item): ?>
-                        <a href="<?php echo htmlspecialchars($item['link'], ENT_QUOTES); ?>" class="quick-card" style="--card-color: <?php echo $item['color']; ?>; --card-bg: <?php echo $item['bg']; ?>;">
+                        <a href="<?php echo htmlspecialchars(safePublicUrl($item['link'] ?? ''), ENT_QUOTES, 'UTF-8'); ?>" class="quick-card" style="--card-color: <?php echo $item['color']; ?>; --card-bg: <?php echo $item['bg']; ?>;">
                             <span class="quick-card-badge"><?php echo htmlspecialchars($item['badge'], ENT_QUOTES); ?></span>
                             <div class="quick-icon-wrapper">
                                 <i class="fas <?php echo htmlspecialchars($item['icon'], ENT_QUOTES); ?>"></i>
@@ -2410,7 +2452,7 @@ $default_portal_items = [
                     }
                     ?>
                     <?php if ($about_image): ?>
-                        <img src="<?php echo htmlspecialchars($about_image, ENT_QUOTES); ?>" alt="<?php echo htmlspecialchars($latest_news_about['title'] ?? 'ข่าวประชาสัมพันธ์', ENT_QUOTES); ?>">
+                        <img src="<?php echo htmlspecialchars(safePublicImageUrl($about_image), ENT_QUOTES, 'UTF-8'); ?>" alt="<?php echo htmlspecialchars($latest_news_about['title'] ?? 'ข่าวประชาสัมพันธ์', ENT_QUOTES, 'UTF-8'); ?>">
                     <?php else: ?>
                         <div class="about-image-placeholder">
                             <i class="fas fa-newspaper"></i>
@@ -2443,7 +2485,7 @@ $default_portal_items = [
                             <?php echo htmlspecialchars(truncateText($latest_news_about['content'], 260), ENT_QUOTES, 'UTF-8'); ?>
                         </div>
                         <div class="about-buttons">
-                            <a href="<?php echo !empty($latest_news_about['link_url']) ? htmlspecialchars($latest_news_about['link_url'], ENT_QUOTES, 'UTF-8') : '#news'; ?>" class="btn-about-readmore" <?php echo !empty($latest_news_about['link_url']) ? 'target="_blank" rel="noopener noreferrer"' : ''; ?>>
+                            <a href="<?php echo htmlspecialchars(safePublicUrl($latest_news_about['link_url'] ?? '', '#news'), ENT_QUOTES, 'UTF-8'); ?>" class="btn-about-readmore" <?php echo !empty($latest_news_about['link_url']) && safePublicUrl($latest_news_about['link_url']) !== '#' ? 'target="_blank" rel="noopener noreferrer"' : ''; ?>>
                                 <i class="fas fa-book-open"></i> อ่านรายละเอียด
                             </a>
                             <a href="<?php echo htmlspecialchars(BASE_URL, ENT_QUOTES); ?>/page/news/new_main.php" class="btn-about-all">
@@ -2593,7 +2635,7 @@ $default_portal_items = [
                                         <i class="fas fa-map-marker-alt"></i>
                                         <?php echo !empty($activity['event_location']) ? htmlspecialchars($activity['event_location'], ENT_QUOTES) : 'สสอ.เทพา'; ?>
                                     </div>
-                                    <a href="<?php echo !empty($activity['link_url']) ? htmlspecialchars($activity['link_url'], ENT_QUOTES) : '#'; ?>" class="btn-activity-detail">
+                                    <a href="<?php echo htmlspecialchars(safePublicUrl($activity['link_url'] ?? ''), ENT_QUOTES, 'UTF-8'); ?>" class="btn-activity-detail">
                                         ดูรายละเอียด <i class="fas fa-arrow-right"></i>
                                     </a>
                                 </div>
@@ -2661,7 +2703,7 @@ $default_portal_items = [
                         </div>
                         <div class="news-card-body">
                             <h3 class="news-title">
-                                <a href="<?php echo !empty($news['link_url']) ? htmlspecialchars($news['link_url'], ENT_QUOTES) : '#'; ?>" <?php echo !empty($news['link_url']) ? 'target="_blank" rel="noopener noreferrer"' : ''; ?>>
+                                <a href="<?php echo htmlspecialchars(safePublicUrl($news['link_url'] ?? ''), ENT_QUOTES, 'UTF-8'); ?>" <?php echo !empty($news['link_url']) && safePublicUrl($news['link_url']) !== '#' ? 'target="_blank" rel="noopener noreferrer"' : ''; ?>>
                                     <?php echo htmlspecialchars($news['title'], ENT_QUOTES, 'UTF-8'); ?>
                                 </a>
                             </h3>
@@ -2680,7 +2722,7 @@ $default_portal_items = [
                             </p>
                             <div class="news-footer">
                                 <?php if (!empty($news['link_url'])): ?>
-                                    <a href="<?php echo htmlspecialchars($news['link_url'], ENT_QUOTES); ?>" target="_blank" rel="noopener noreferrer" class="btn-news-readmore">
+                                    <a href="<?php echo htmlspecialchars(safePublicUrl($news['link_url'] ?? ''), ENT_QUOTES, 'UTF-8'); ?>" target="_blank" rel="noopener noreferrer" class="btn-news-readmore">
                                         อ่านเพิ่มเติม <i class="fas fa-arrow-right"></i>
                                     </a>
                                 <?php else: ?>
@@ -2746,7 +2788,7 @@ $default_portal_items = [
                                 </p>
                                 <div class="gallery-footer">
                                     <span><i class="fas fa-user"></i> <?php echo htmlspecialchars($created_by, ENT_QUOTES, 'UTF-8'); ?> (<?php echo $file_size; ?>)</span>
-                                    <a href="<?php echo htmlspecialchars($has_link ? $img['link_url'] : $img_url, ENT_QUOTES); ?>" target="_blank" rel="noopener noreferrer" class="btn-gallery-view">
+                                    <a href="<?php echo htmlspecialchars(safePublicUrl($has_link ? ($img['link_url'] ?? '') : $img_url), ENT_QUOTES, 'UTF-8'); ?>" target="_blank" rel="noopener noreferrer" class="btn-gallery-view">
                                         ดูภาพ <i class="fas fa-up-right-from-square"></i>
                                     </a>
                                 </div>
